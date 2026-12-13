@@ -1,12 +1,19 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
-// Ennyn-vnc: removed the hyprland and exclusive modules and connect_wayland.
+// Ennyn-vnc: removed the hyprland and exclusive modules and connect_wayland (replaced by an env-only version).
 
 //! Output sizing so the shared desktop matches the client's window and Retina scale.
 
 pub mod apple;
 
 use anyhow::Result;
+
+/// Connects to the compositor named by `$WAYLAND_DISPLAY`.
+pub fn connect_wayland() -> Result<wayland_client::Connection> {
+    use anyhow::Context;
+    wayland_client::Connection::connect_to_env()
+        .context("connecting to Wayland (is WAYLAND_DISPLAY set for this service?)")
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisplayMode {

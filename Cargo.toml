@@ -22,10 +22,23 @@ socket2 = "0.6.5"
 subtle = "2.6.1"
 tokio = { version = "1.53.3", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1.44"
+gbm = { version = "0.18", default-features = false }
+libc = "0.2.190"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+argon2 = "0.5"
+rpassword = "7.5.5"
+toml = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+russh = "0.66"
+clap = { version = "4", features = ["derive"] }
+serde_json = "1.0.154"
 
 [dev-dependencies]
-serde_json = "1.0.154"
-tokio = { version = "1.53.3", features = ["test-util"] }
+tokio = { version = "1.53.3", features = ["test-util", "process"] }
 
 [profile.release]
 strip = true

@@ -8,6 +8,7 @@ pub mod keyboard;
 pub mod keysym;
 pub mod kvk;
 pub mod pointer;
+pub mod wayland;
 
 use anyhow::{Result, ensure};
 use tracing::debug;

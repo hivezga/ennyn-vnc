@@ -2,11 +2,21 @@
 //! its own forwarding-only SSH listener.
 
 pub mod auth;
+pub mod backend;
+pub mod capture;
 pub mod clipboard;
+pub mod config;
 pub mod display;
+pub mod encode;
 pub mod input;
+pub mod launcher;
+pub mod passwd;
 pub mod rfb;
 pub mod source;
+pub mod ssh;
 
 #[cfg(test)]
 mod replay_tests;
+
+#[cfg(test)]
+mod tunnel_tests;

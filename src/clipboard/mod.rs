@@ -6,6 +6,7 @@
 pub mod mime;
 pub mod pack;
 pub mod proto;
+pub mod wayland;
 
 use std::sync::{Arc, Mutex};
 
