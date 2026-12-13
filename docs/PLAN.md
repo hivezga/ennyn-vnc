@@ -13,6 +13,7 @@ Each milestone lists how it is checked. "Mac check" items are tracked in
 | 6 | Clipboard | Done for text | both directions pasted in a Mac session; images untested |
 | 7 | Mac launcher | Done | generation tests; tunnel part run with stubs; Mac check pending |
 | 8 | Packaging: user unit, install notes | Unit file in `contrib/`, not installed by any command | |
+| 9 | CI and releases | Workflows written | CI runs fmt, clippy and tests in an Ubuntu 26.04 container; a `v*` tag builds x86_64 and aarch64 archives. Unproven until first run on GitHub |
 
 ## Next
 

@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.89"
+repository = "https://github.com/hivezga/ennyn-vnc"
+readme = "README.md"
 description = "Lets the Mac's built-in Screen Sharing app control a Wayland desktop through an SSH tunnel"
 
 [dependencies]

@@ -24,8 +24,12 @@ directions. [docs/TESTING.md](docs/TESTING.md) lists what is and is not verified
 
 ## Set up the Linux machine
 
+Get the binary: download the archive for your CPU from the
+[releases page](https://github.com/hivezga/ennyn-vnc/releases) and put `ennyn-vnc` on your
+`PATH`, or build it from a checkout with `cargo install --path .` (needs the `libgbm`
+development package). Then:
+
 ```sh
-cargo install --path .          # or use target/release/ennyn-vnc after cargo build --release
 ennyn-vnc passwd                # the name and password Screen Sharing will ask for
 ```
 
