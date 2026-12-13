@@ -13,8 +13,8 @@ The Mac reaches the desktop through `ssh -L`. A generated double-click script do
 opens Screen Sharing.
 
 **Status: early.** The server, tunnel, screen capture and pointer have been run on Hyprland
-0.57. The pieces below marked "not yet verified" have not been tried with a real Mac since
-the code moved here from the test probe. See [docs/TESTING.md](docs/TESTING.md).
+0.57. A first session from a real Mac worked: login, picture, pointer and clipboard in both
+directions. [docs/TESTING.md](docs/TESTING.md) lists what is and is not verified.
 
 ## Requirements
 

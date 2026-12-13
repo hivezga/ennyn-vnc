@@ -76,6 +76,8 @@ never advertised, so the client never sends them.
 | The frame source was created at connect. | It is created after login, so idle connections do not each start a capture. |
 | Clipboard uses messages 21 and 31. | Advertised whenever a clipboard backend is configured. |
 | Dead keys arrive as keysym 0 plus key code, then the composed character plus the base key code; key-up keysyms can differ from key-down. | wayshare already replays by Mac key code when one is present, which handles both. It follows that the Linux layout must match the Mac's; it is set in the config because the client does not send message 26 unprompted. |
+| Not in the findings; found in the first live session: when told the Linux clipboard changed, the client asks for it with message 11 flagged 1, and discards a reply that carries data. | A request flagged 1 gets the offered types only (message 31 flagged 1, empty data). The client asks again with flags 0 when something on the Mac pastes, and gets the data then. wayshare sends the data at once. |
+| Not in the findings: Screen Sharing hides the Mac's cursor over the picture, and Hyprland does not paint its own into captures. | The server sends a cursor image. |
 | ClientInit flags `0xc1`; encodings 1011, 1002, 1107, 1109; message 10. | Tolerated and ignored, as in wayshare. Covered by replay tests. |
 | A Bonjour `_rfb._tcp` record makes Finder connect straight to the advertised port. | No Bonjour advertisement: the RFB port is loopback-only by design. |
 

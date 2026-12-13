@@ -31,20 +31,30 @@ Driven by a script client on the same machine, through the SSH listener:
 
 Not run on the live desktop: key presses, clicks, scrolling, and pasting into the clipboard.
 
+## Verified with a real Mac (2026-12-12, Screen Sharing 6.1, macOS 26.7.2)
+
+Seen in the server log and confirmed by the person at the Mac:
+
+- macOS's ssh logs in to the 5922 listener with a key and negotiates
+  `mlkem768x25519-sha256` with no client option.
+- Type 30 login; the idle prompt connection closes quietly.
+- The picture, at 2560x1440 with zlib, up to about 21 updates a second.
+- The pointer, once the server sent a cursor image (before that no cursor was visible).
+- Clipboard from the Mac to Linux (text, HTML, RTF).
+- Clipboard from Linux to the Mac, once a request flagged 1 was answered with types only.
+
+Seen in the log but not confirmed as correct on screen: key presses (168 events with Mac
+key codes), left and right button events, wheel events.
+
 ## Not yet verified with a real Mac
 
-These need Screen Sharing itself. The protocol code is wayshare's and the replay tests cover
-the bytes, but nobody has watched them work end to end in this repository.
-
-1. Connecting through the 5922 listener from macOS's ssh (the Mac tests used openssh-server).
-2. The picture: correct colours, updates while windows move, no stalls.
-3. Typing: letters, ñ, á and ü through the dead key, ¿ ¡ @, Caps Lock, ⌘ and ⌥ shortcuts.
-4. Right-click, Control-click, and scroll direction (which wheel bit is up was never
-   separated in the findings).
-5. Clipboard, both directions, text and images.
-6. Whether Screen Sharing copes with the server ending its idle prompt connection after
+1. That typed characters come out right: ñ, á and ü through the dead key, ¿ ¡ @, Caps
+   Lock, ⌘ and ⌥ shortcuts.
+2. Scroll direction, and that right-click opens a context menu.
+3. Images through the clipboard.
+4. Whether Screen Sharing copes with the server ending its idle prompt connection after
    15 minutes.
-7. The launcher on macOS itself: random local port, pinned host key.
+5. The generated launcher on macOS itself (the session above used a hand-typed `ssh -L`).
 
 Still out of scope: SRP login (type 36), dynamic resolution, stream encryption, the media
 path.

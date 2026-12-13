@@ -1,5 +1,6 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// Ennyn-vnc: added server_clipboard_promises (types-only reply to a request flagged 1).
 
 //! Apple clipboard RFB messages: client 11/21/31, server 31 and MiscStateChange 2/3.
 
@@ -55,13 +56,24 @@ pub fn decode_viewer_send(
     })
 }
 
-/// Server msg 31 answering client msg 11 (`session` echoed from the request; 0 is only accepted
-/// by the client for auto transfers after it sent AutoPasteboard cmd 1). Always full data.
+/// Server msg 31 answering client msg 11 with flags 0 (`session` echoed from the request; 0 is
+/// only accepted by the client for auto transfers after it sent AutoPasteboard cmd 1).
 pub fn server_clipboard_data(session: u32, content: &ClipContent) -> Vec<u8> {
+    server_clipboard_msg(session, 0, content)
+}
+
+/// Server msg 31 listing the types on offer with no data, flagged as promises the way the
+/// viewer flags its own (flags bit 0).
+pub fn server_clipboard_promises(session: u32, types: &[&str]) -> Vec<u8> {
+    let empty = ClipContent(types.iter().map(|t| (t.to_string(), Vec::new())).collect());
+    server_clipboard_msg(session, 1, &empty)
+}
+
+fn server_clipboard_msg(session: u32, flags: u8, content: &ClipContent) -> Vec<u8> {
     let packed = pack(&content.to_items());
     let z = compress(&packed);
     let mut out = Vec::with_capacity(16 + z.len());
-    out.extend_from_slice(&[31, 0, 0, 0]);
+    out.extend_from_slice(&[31, 0, flags, 0]);
     out.extend_from_slice(&session.to_be_bytes());
     out.extend_from_slice(&(packed.len() as u32).to_be_bytes());
     out.extend_from_slice(&(z.len() as u32).to_be_bytes());

@@ -1,5 +1,7 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// Ennyn-vnc: a clipboard request flagged 1 is answered with the offered types only; the
+// data follows when the viewer asks with flags 0 (found with Screen Sharing 6.1).
 // Ennyn-vnc: the frame source is created after login, not at connect, and the handshake
 // time limits moved into `handshake` (see there).
 
@@ -444,7 +446,7 @@ impl Session {
             }
             ClientMessage::ClipboardRequest { flags, opaque } => {
                 debug!(flags, opaque, "ViewerClipboardRequest");
-                self.clipboard_request(opaque).await?;
+                self.clipboard_request(flags, opaque).await?;
             }
             ClientMessage::AutoPasteboard { cmd } => {
                 let on = cmd == clip_proto::AUTO_PASTEBOARD_ON;
@@ -1079,10 +1081,20 @@ impl Session {
         Ok(())
     }
 
-    async fn clipboard_request(&mut self, session: u32) -> Result<()> {
+    /// Answers client msg 11. A request with flags bit 0 asks only for the types on offer;
+    /// Screen Sharing 6.1 sends it when told the server pasteboard changed, and drops a reply
+    /// that carries the data. It asks again with flags 0 when something on the Mac pastes.
+    async fn clipboard_request(&mut self, flags: u8, session: u32) -> Result<()> {
         let Some(cb) = self.cfg.clipboard_backend.clone() else {
             return Ok(());
         };
+        if flags & 1 != 0 {
+            let types = cb.offered();
+            let msg = clip_proto::server_clipboard_promises(session, &types);
+            self.out.send(&msg).await?;
+            info!(session, ?types, "sent ServerClipboardPromises");
+            return Ok(());
+        }
         let content = match tokio::task::spawn_blocking(move || cb.read()).await {
             Ok(Ok(c)) => c,
             Ok(Err(e)) => {
@@ -1355,17 +1367,28 @@ mod tests {
         let (mut client, server) = start(cfg).await.unwrap();
 
         client.write_all(&[21, 0, 0, 1, 0, 0, 0, 0]).await.unwrap();
-        client.write_all(&[11, 1, 0, 0, 0, 0, 0, 76]).await.unwrap();
-        let hdr = read_msg(&mut client, 16).await;
-        assert_eq!(&hdr[..8], &[31, 0, 0, 0, 0, 0, 0, 76]);
-        let zlen = u32::from_be_bytes(hdr[12..16].try_into().unwrap()) as usize;
-        read_msg(&mut client, zlen).await;
         backend.copy(ClipContent::text("from linux"));
         assert_eq!(read_msg(&mut client, 8).await, [20, 0, 0, 4, 0, 1, 0, 2]);
 
-        client.write_all(&[11, 1, 0, 0, 0, 0, 0, 77]).await.unwrap();
+        // As Screen Sharing 6.1 does: first the types (flags 1), answered without data...
+        client.write_all(&[11, 1, 0, 0, 0, 0, 0, 76]).await.unwrap();
         let hdr = read_msg(&mut client, 16).await;
-        assert_eq!(&hdr[..8], &[31, 0, 0, 0, 0, 0, 0, 77]);
+        assert_eq!(&hdr[..8], &[31, 0, 1, 0, 0, 0, 0, 76]);
+        let raw_len = u32::from_be_bytes(hdr[8..12].try_into().unwrap()) as usize;
+        let z = read_msg(
+            &mut client,
+            u32::from_be_bytes(hdr[12..16].try_into().unwrap()) as usize,
+        )
+        .await;
+        let promised = pack::unpack(&pack::decompress(&z, raw_len).unwrap()).unwrap();
+        assert_eq!(promised.len(), 1);
+        assert_eq!(promised[0][0].uti, "public.utf8-plain-text");
+        assert!(promised[0].iter().all(|f| f.data.is_empty()));
+
+        // ...then, on paste, the data (flags 0, session 0).
+        client.write_all(&[11, 0, 0, 0, 0, 0, 0, 0]).await.unwrap();
+        let hdr = read_msg(&mut client, 16).await;
+        assert_eq!(&hdr[..8], &[31, 0, 0, 0, 0, 0, 0, 0]);
         let raw_len = u32::from_be_bytes(hdr[8..12].try_into().unwrap()) as usize;
         let z = read_msg(
             &mut client,
