@@ -72,7 +72,7 @@ never advertised, so the client never sends them.
 
 | Finding | Change |
 |---|---|
-| Every login is two connections; the first idles through the credential prompt (714 s in one log) and closes without a selection byte. Port checks add empty connections. | `handshake::authenticate` returns quietly for these. The 30 s limit starts at the selection byte; before it a connection may idle 15 minutes. |
+| Every login is two connections; the first idles through the credential prompt (714 s in one log) and closes without a selection byte. Port checks add empty connections. | `handshake::authenticate` returns quietly for these. A new connection has 10 s to send its version, then may idle up to 15 minutes before choosing a type; at most 8 such connections are kept, the oldest closed first. The 30 s login limit starts at the selection byte. Password checks run off the async workers, two at a time, with a 1 s delay after a failure. |
 | The frame source was created at connect. | It is created after login, so idle connections do not each start a capture. |
 | Clipboard uses messages 21 and 31. | Advertised whenever a clipboard backend is configured. |
 | Dead keys arrive as keysym 0 plus key code, then the composed character plus the base key code; key-up keysyms can differ from key-down. | wayshare already replays by Mac key code when one is present, which handles both. It follows that the Linux layout must match the Mac's; it is set in the config because the client does not send message 26 unprompted. |

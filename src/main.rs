@@ -200,11 +200,10 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
                 let _ = stop_tx.send(true);
             });
             let rfb_task = rfb::serve(rfb_addr, Arc::new(cfg), stopped(stop_rx.clone()));
+            // try_join: if either listener fails (a port already taken, say), stop the
+            // other too, so the failure is reported and a service manager can restart us.
             match ssh_server {
-                Some(s) => {
-                    let (a, b) = tokio::join!(rfb_task, s.run(stopped(stop_rx)));
-                    a.and(b)
-                }
+                Some(s) => tokio::try_join!(rfb_task, s.run(stopped(stop_rx))).map(|_| ()),
                 None => rfb_task.await,
             }
         })

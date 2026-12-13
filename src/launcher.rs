@@ -63,7 +63,7 @@ pub fn script(
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')),
                 "malformed host key"
             );
-            format!("[{host}]:{ssh_port} {kind} {blob}")
+            format!("{kind} {blob}")
         }
         None => String::new(),
     };
@@ -71,7 +71,7 @@ pub fn script(
         .replace("@HOST@", host)
         .replace("@SSH_PORT@", &ssh_port.to_string())
         .replace("@RFB_PORT@", &rfb_port.to_string())
-        .replace("@KNOWN_HOST@", &known)
+        .replace("@HOST_KEY@", &known)
         .replace("@SSH_KEY@", &ssh_key))
 }
 
@@ -84,7 +84,7 @@ HOST="${ENNYN_HOST:-@HOST@}"      # the Linux machine
 SSH_PORT="@SSH_PORT@"             # Ennyn-vnc's SSH listener
 RFB_PORT="@RFB_PORT@"             # the RFB server on the Linux machine's loopback
 SSH_KEY="${ENNYN_SSH_KEY:-@SSH_KEY@}"   # private key file on this Mac; empty means your usual keys
-KNOWN_HOST="@KNOWN_HOST@"         # the server's host key; empty means ask on first use
+HOST_KEY="@HOST_KEY@"             # the server's host key; empty means ask on first use
 
 set -u
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ennyn.XXXXXX")" || exit 1
@@ -107,8 +107,10 @@ done
 
 OPTS=()
 [ -n "$SSH_KEY" ] && OPTS+=(-i "$SSH_KEY" -o IdentitiesOnly=yes)
-if [ -n "$KNOWN_HOST" ]; then
-  printf '%s\n' "$KNOWN_HOST" > "$WORK/known_hosts"
+if [ -n "$HOST_KEY" ]; then
+  # Built here, not when the script was written, so ENNYN_HOST can name the same machine
+  # by another address and still match the pinned key.
+  printf '[%s]:%s %s\n' "$HOST" "$SSH_PORT" "$HOST_KEY" > "$WORK/known_hosts"
   OPTS+=(-o "UserKnownHostsFile=$WORK/known_hosts" -o StrictHostKeyChecking=yes)
 fi
 
@@ -153,20 +155,20 @@ mod tests {
         )
         .unwrap();
         assert!(s.contains("HOST=\"${ENNYN_HOST:-desk.local}\""));
-        assert!(s.contains("KNOWN_HOST=\"[desk.local]:5922 ssh-ed25519 AAAAC3Nz+/=\""));
+        assert!(s.contains("HOST_KEY=\"ssh-ed25519 AAAAC3Nz+/=\""));
         assert!(s.contains("SSH_KEY=\"${ENNYN_SSH_KEY:-$HOME/.ssh/ennyn_test}\""));
         assert!(!s.contains('@') || !s.contains("@HOST@"));
         for left in [
             "@HOST@",
             "@SSH_PORT@",
             "@RFB_PORT@",
-            "@KNOWN_HOST@",
+            "@HOST_KEY@",
             "@SSH_KEY@",
         ] {
             assert!(!s.contains(left), "{left} left in the script");
         }
         let s = script("192.168.1.20", 5922, 5900, None, None).unwrap();
-        assert!(s.contains("KNOWN_HOST=\"\""));
+        assert!(s.contains("HOST_KEY=\"\""));
         assert!(s.contains("SSH_KEY=\"${ENNYN_SSH_KEY:-}\""));
     }
 
@@ -210,5 +212,59 @@ mod tests {
             .unwrap();
         std::fs::remove_file(&path).unwrap();
         assert!(ok.success());
+    }
+
+    /// Runs the script with ssh, nc, open and pgrep stubbed: the known-hosts entry ssh is
+    /// given must name the host ssh connects to, including one set through ENNYN_HOST.
+    #[test]
+    fn pinned_key_follows_an_overridden_host() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ennyn-launcher-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let stub = |name: &str, body: &str| {
+            let p = bin.join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let out = dir.join("seen");
+        stub(
+            "ssh",
+            "for a in \"$@\"; do case \"$a\" in UserKnownHostsFile=*) \
+             cat \"${a#UserKnownHostsFile=}\" >> \"$ENNYN_TEST_OUT\";; \
+             *@*) echo \"target $a\" >> \"$ENNYN_TEST_OUT\";; esac; done; exit 1",
+        );
+        stub("nc", "exit 1");
+        stub("open", "exit 0");
+        stub("pgrep", "exit 1");
+        let script_path = dir.join("connect.command");
+        std::fs::write(
+            &script_path,
+            script("desk.local", 5922, 5900, Some("ssh-ed25519 AAAAkey"), None).unwrap(),
+        )
+        .unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let status = std::process::Command::new("bash")
+            .arg(&script_path)
+            .env("PATH", path)
+            .env("ENNYN_HOST", "10.0.0.5")
+            .env("ENNYN_TEST_OUT", &out)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(
+            !status.success(),
+            "the stub ssh fails, so the script must too"
+        );
+        let seen = std::fs::read_to_string(&out).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            seen.contains("[10.0.0.5]:5922 ssh-ed25519 AAAAkey"),
+            "{seen}"
+        );
+        assert!(seen.contains("target ennyn@10.0.0.5"), "{seen}");
+        assert!(!seen.contains("desk.local"), "{seen}");
     }
 }

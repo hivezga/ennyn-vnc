@@ -25,9 +25,10 @@ directions. [docs/TESTING.md](docs/TESTING.md) lists what is and is not verified
 ## Set up the Linux machine
 
 Get the binary: download the archive for your CPU from the
-[releases page](https://github.com/hivezga/ennyn-vnc/releases) and put `ennyn-vnc` on your
-`PATH`, or build it from a checkout with `cargo install --path .` (needs the `libgbm`
-development package). Then:
+[releases page](https://github.com/hivezga/ennyn-vnc/releases) and copy `ennyn-vnc` to
+`~/.local/bin`, or build it from a checkout with `cargo install --path . --root ~/.local`
+(needs the `libgbm` development package). The service file in `contrib/` expects it there.
+Then:
 
 ```sh
 ennyn-vnc passwd                # the name and password Screen Sharing will ask for
@@ -111,7 +112,8 @@ Set `ENNYN_LOG=debug` for detailed logs.
 - Screen Sharing rejects servers without a login, so there is a second prompt after SSH.
   That login (Apple's type 30) protects the password only with an unauthenticated
   Diffie-Hellman exchange and AES-128-ECB; treat the SSH tunnel as the security boundary. Any local user on
-  the Linux machine can reach the RFB port and try passwords.
+  the Linux machine can reach the RFB port and try passwords (one guess a second per
+  connection, two checks at a time).
 - Anyone who logs in controls your desktop session as you.
 
 ## Known limits

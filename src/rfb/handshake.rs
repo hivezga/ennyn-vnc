@@ -4,9 +4,13 @@
 // source only after login; a connection that closes or idles before choosing a security
 // type ends quietly (Screen Sharing opens one such connection per login while its
 // credential prompt is up, and launcher port checks open more); the time limit starts at
-// the selection byte, not at connect.
+// the selection byte, not at connect. Pre-login connections are bounded: 10 s for the
+// version, 15 min for the selection, and at most MAX_PENDING at once (oldest closed first).
+// The DH password check runs off the async workers, a few at a time, with a delay after a
+// failure.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -71,6 +75,82 @@ pub struct Authenticated {
 pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Limit for each later phase: the login exchange, then ClientInit.
 pub const PHASE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a new connection may take to send its version. Screen Sharing sends it at once.
+pub const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+/// Connections that may wait for a security type at once. Screen Sharing needs one per
+/// login (the one behind its password prompt) plus the one that logs in.
+pub const MAX_PENDING: usize = 8;
+/// Password checks that may run at once. Each Argon2id check takes about 19 MiB.
+const MAX_VERIFYING: usize = 2;
+/// Wait after a wrong name or password before answering, to slow guessing.
+const FAIL_DELAY: Duration = Duration::from_secs(1);
+
+static VERIFYING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_VERIFYING);
+
+/// Connections that have not logged in yet. Past the limit the oldest is closed, so idle
+/// connections cannot pile up, while a client that is about to log in (the newest) is kept.
+#[derive(Clone)]
+pub struct PendingSlots(Arc<Mutex<Pending>>);
+
+struct Pending {
+    max: usize,
+    next: u64,
+    queue: VecDeque<(u64, tokio::sync::oneshot::Sender<()>)>,
+}
+
+impl PendingSlots {
+    pub fn new(max: usize) -> Self {
+        Self(Arc::new(Mutex::new(Pending {
+            max: max.max(1),
+            next: 0,
+            queue: VecDeque::new(),
+        })))
+    }
+
+    /// Takes a slot; the receiver fires if the slot is taken back for a newer connection.
+    fn enter(&self) -> (PendingGuard, tokio::sync::oneshot::Receiver<()>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut p = self.0.lock().unwrap();
+        while p.queue.len() >= p.max {
+            if let Some((_, old)) = p.queue.pop_front() {
+                let _ = old.send(());
+            }
+        }
+        let id = p.next;
+        p.next += 1;
+        p.queue.push_back((id, tx));
+        (
+            PendingGuard {
+                slots: self.clone(),
+                id,
+            },
+            rx,
+        )
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0.lock().unwrap().queue.len()
+    }
+}
+
+impl Default for PendingSlots {
+    fn default() -> Self {
+        Self::new(MAX_PENDING)
+    }
+}
+
+struct PendingGuard {
+    slots: PendingSlots,
+    id: u64,
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        let mut p = self.slots.0.lock().unwrap();
+        p.queue.retain(|(id, _)| *id != self.id);
+    }
+}
 
 /// True for the ways a peer goes away without having said anything wrong.
 fn is_hangup(e: &std::io::Error) -> bool {
@@ -104,20 +184,41 @@ where
     }))
 }
 
-/// Version exchange and login. `None` means the connection ended without an attempt:
-/// a non-Apple client was turned away, or the peer left or idled before choosing a type.
+/// Version exchange and login, with a pre-login slot of its own (no shared limit).
 pub async fn authenticate<S>(stream: &mut S, auth: &AuthConfig) -> Result<Option<Authenticated>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    authenticate_with(stream, auth, &PendingSlots::new(1)).await
+}
+
+/// Version exchange and login. `None` means the connection ended without an attempt:
+/// a non-Apple client was turned away, or the peer left, idled or was displaced by newer
+/// connections (see [`PendingSlots`]) before choosing a type.
+pub async fn authenticate_with<S>(
+    stream: &mut S,
+    auth: &AuthConfig,
+    pending: &PendingSlots,
+) -> Result<Option<Authenticated>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let types = auth.security_types();
     ensure!(!types.is_empty(), "no authentication method configured");
+    let (slot, mut displaced) = pending.enter();
     let mut version = [0u8; 12];
     let opened = async {
         stream.write_all(SERVER_VERSION).await?;
         stream.read_exact(&mut version).await
     };
-    match tokio::time::timeout(PROMPT_TIMEOUT, opened).await {
+    let opened = tokio::select! {
+        r = tokio::time::timeout(VERSION_TIMEOUT, opened) => r,
+        _ = &mut displaced => {
+            debug!("closed: too many connections waiting to log in");
+            return Ok(None);
+        }
+    };
+    match opened {
         Ok(Ok(_)) => {}
         Ok(Err(e)) if is_hangup(&e) => {
             debug!("closed before sending a version (port check)");
@@ -125,7 +226,7 @@ where
         }
         Ok(Err(e)) => return Err(e).context("reading client version"),
         Err(_) => {
-            debug!("no version within {PROMPT_TIMEOUT:?}");
+            debug!("no version within {VERSION_TIMEOUT:?}");
             return Ok(None);
         }
     }
@@ -151,7 +252,14 @@ where
     stream.write_all(&offer).await?;
     debug!(?types, "offered security types");
 
-    let selected = match tokio::time::timeout(PROMPT_TIMEOUT, stream.read_u8()).await {
+    let selected = tokio::select! {
+        r = tokio::time::timeout(PROMPT_TIMEOUT, stream.read_u8()) => r,
+        _ = &mut displaced => {
+            debug!("closed: too many connections waiting to log in");
+            return Ok(None);
+        }
+    };
+    let selected = match selected {
         Ok(Ok(t)) => t,
         Ok(Err(e)) if is_hangup(&e) => {
             debug!("closed without choosing a security type (credential prompt connection)");
@@ -163,11 +271,12 @@ where
             return Ok(None);
         }
     };
+    drop(slot);
     debug!(selected, "client selected security type");
     let login = async {
         let result = match (selected, &auth.srp, &auth.dh) {
             (SECURITY_SRP, Some(rec), _) => srp_auth(stream, rec).await,
-            (30..=32, _, Some(dh)) => dh_auth(stream, dh.as_ref()).await,
+            (30..=32, _, Some(dh)) => dh_auth(stream, dh.clone()).await,
             _ => {
                 fail(stream, "unsupported security type").await?;
                 bail!("client selected unsupported security type {selected}");
@@ -223,7 +332,19 @@ where
     Ok(client_flags)
 }
 
-async fn dh_auth<S>(stream: &mut S, auth: &dyn Authenticator) -> Result<(String, [u8; 16])>
+/// Runs a password check on the blocking pool, at most `MAX_VERIFYING` at a time: a check
+/// may be slow on purpose (Argon2id) and must not hold up other sessions.
+async fn verify_off_runtime(
+    auth: Arc<dyn Authenticator>,
+    username: &str,
+    password: &[u8],
+) -> Result<bool> {
+    let _permit = VERIFYING.acquire().await?;
+    let (username, password) = (username.to_string(), password.to_vec());
+    Ok(tokio::task::spawn_blocking(move || auth.verify(&username, &password)).await?)
+}
+
+async fn dh_auth<S>(stream: &mut S, auth: Arc<dyn Authenticator>) -> Result<(String, [u8; 16])>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -257,7 +378,8 @@ where
             return Err(e.context("decrypting credentials"));
         }
     };
-    if !auth.verify(&creds.username, &creds.password) {
+    if !verify_off_runtime(auth, &creds.username, &creds.password).await? {
+        tokio::time::sleep(FAIL_DELAY).await;
         fail(stream, "authentication failed").await?;
         bail!("authentication failed for user {:?}", creds.username);
     }
@@ -421,6 +543,112 @@ pub(crate) mod tests {
             dh: Some(Arc::new(StaticPassword::new("wes", "pw"))),
             srp: None,
         }
+    }
+
+    /// Opens a connection that reads the offer and then sits silent, like the Mac's prompt
+    /// connection. Returns the client end and the server task.
+    async fn idle_client(
+        pending: &PendingSlots,
+    ) -> (
+        tokio::io::DuplexStream,
+        tokio::task::JoinHandle<Result<Option<Authenticated>>>,
+    ) {
+        let (mut client, mut server) = tokio::io::duplex(4096);
+        let (auth, pending) = (dh_config(), pending.clone());
+        let srv =
+            tokio::spawn(async move { authenticate_with(&mut server, &auth, &pending).await });
+        let mut hello = [0u8; 12];
+        client.read_exact(&mut hello).await.unwrap();
+        client.write_all(b"RFB 003.889\n").await.unwrap();
+        let mut offer = [0u8; 2];
+        client.read_exact(&mut offer).await.unwrap();
+        (client, srv)
+    }
+
+    #[tokio::test]
+    async fn oldest_idle_connection_is_closed_past_the_limit() {
+        let pending = PendingSlots::new(2);
+        let (mut first, first_srv) = idle_client(&pending).await;
+        let (_second, second_srv) = idle_client(&pending).await;
+        assert_eq!(pending.len(), 2);
+        let (_third, third_srv) = idle_client(&pending).await;
+        assert!(first_srv.await.unwrap().unwrap().is_none());
+        let mut b = [0u8; 1];
+        assert_eq!(first.read(&mut b).await.unwrap(), 0, "first was not closed");
+        assert!(!second_srv.is_finished() && !third_srv.is_finished());
+        assert_eq!(pending.len(), 2);
+        // A connection that logs in gives its slot back.
+        drop(_second);
+        assert!(second_srv.await.unwrap().unwrap().is_none());
+        assert_eq!(pending.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_login_still_works_with_the_limit_full() {
+        let pending = PendingSlots::new(2);
+        let _idle = [idle_client(&pending).await, idle_client(&pending).await];
+        let (mut client, mut server) = tokio::io::duplex(4096);
+        let (auth, p) = (dh_config(), pending.clone());
+        let srv = tokio::spawn(async move { authenticate_with(&mut server, &auth, &p).await });
+        assert_eq!(drive_client(&mut client, "wes", "pw").await.unwrap(), 0);
+        assert!(srv.await.unwrap().unwrap().is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silent_connection_is_dropped_after_the_version_timeout() {
+        let (_client, mut server) = tokio::io::duplex(4096);
+        let auth = dh_config();
+        let srv = tokio::spawn(async move { authenticate(&mut server, &auth).await });
+        tokio::time::sleep(VERSION_TIMEOUT - Duration::from_secs(1)).await;
+        assert!(!srv.is_finished());
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(srv.await.unwrap().unwrap().is_none());
+    }
+
+    struct SlowPassword;
+    impl Authenticator for SlowPassword {
+        fn verify(&self, user: &str, pass: &[u8]) -> bool {
+            std::thread::sleep(Duration::from_millis(400));
+            user == "wes" && pass == b"pw"
+        }
+    }
+
+    /// On a single-threaded runtime an inline check would stop every other task.
+    #[tokio::test(flavor = "current_thread")]
+    async fn password_check_does_not_block_other_tasks() {
+        let ticks = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let t = ticks.clone();
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                t.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        let (mut client, mut server) = tokio::io::duplex(4096);
+        let auth = AuthConfig {
+            dh: Some(Arc::new(SlowPassword)),
+            srp: None,
+        };
+        let srv = tokio::spawn(async move { authenticate(&mut server, &auth).await });
+        assert_eq!(drive_client(&mut client, "wes", "pw").await.unwrap(), 0);
+        assert!(srv.await.unwrap().unwrap().is_some());
+        ticker.abort();
+        let n = ticks.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            n >= 10,
+            "other tasks ran only {n} times during a 400 ms check"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wrong_password_answer_is_delayed() {
+        let (mut client, mut server) = tokio::io::duplex(4096);
+        let auth = dh_config();
+        let srv = tokio::spawn(async move { authenticate(&mut server, &auth).await });
+        let start = tokio::time::Instant::now();
+        assert_ne!(drive_client(&mut client, "wes", "wrong").await.unwrap(), 0);
+        assert!(start.elapsed() >= FAIL_DELAY);
+        assert!(srv.await.unwrap().is_err());
     }
 
     fn both_config() -> AuthConfig {

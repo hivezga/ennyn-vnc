@@ -1,5 +1,6 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// Ennyn-vnc: Config carries the shared pre-login connection limit.
 
 pub mod clipboard;
 pub mod crypt;
@@ -48,6 +49,8 @@ pub struct Config {
     pub clipboard_backend: Option<Arc<dyn crate::clipboard::ClipboardBackend>>,
     /// Injects viewer input. `None` logs it only.
     pub input: Option<InputFactory>,
+    /// Shared limit on connections that have not logged in yet.
+    pub pending: handshake::PendingSlots,
 }
 
 /// Identifies one viewer connection; backends use it to own and release shared resources.
@@ -100,6 +103,7 @@ impl Config {
             display: None,
             input: None,
             clipboard_backend: None,
+            pending: handshake::PendingSlots::default(),
             frame_source: Arc::new(move || {
                 Ok(Box::new(crate::source::TestPattern::new(width, height))
                     as Box<dyn crate::source::FrameSource>)

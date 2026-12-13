@@ -83,12 +83,26 @@ pub fn config_dir() -> Result<PathBuf> {
     Ok(base.join("ennyn-vnc"))
 }
 
-/// Creates the config directory, private to the user.
+/// Creates the config directory, private to the user. An existing directory keeps its
+/// permissions (it may be one the user shares on purpose); a warning says if others can
+/// read it.
 pub fn ensure_dir(dir: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    Ok(())
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    if let Ok(meta) = std::fs::metadata(dir) {
+        anyhow::ensure!(meta.is_dir(), "{} is not a directory", dir.display());
+        if meta.permissions().mode() & 0o077 != 0 {
+            tracing::warn!(
+                "{} can be read by other users; consider chmod 700",
+                dir.display()
+            );
+        }
+        return Ok(());
+    }
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .with_context(|| format!("creating {}", dir.display()))
 }
 
 /// Writes a file readable only by the user, replacing it atomically.
@@ -96,10 +110,15 @@ pub fn write_private(path: &Path, contents: &[u8]) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension("tmp");
+    // A leftover temp file would keep its old permissions if reopened; start afresh.
+    match std::fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("removing {}", tmp.display())),
+    }
     let mut f = std::fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(&tmp)
         .with_context(|| format!("writing {}", tmp.display()))?;
@@ -144,5 +163,49 @@ mod tests {
     #[test]
     fn unknown_keys_are_errors() {
         assert!(toml::from_str::<Settings>("outptu = \"DP-3\"").is_err());
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("ennyn-config-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn stale_temp_file_does_not_loosen_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("tmp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("passwd");
+        let tmp = dir.join("passwd.tmp");
+        std::fs::write(&tmp, b"old").unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&path, b"secret").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+        assert!(!tmp.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn ensure_dir_creates_private_and_leaves_existing_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = scratch("dir");
+        let fresh = base.join("a/ennyn-vnc");
+        ensure_dir(&fresh).unwrap();
+        let fresh_mode = std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777;
+        let shared = base.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_dir(&shared).unwrap();
+        let shared_mode = std::fs::metadata(&shared).unwrap().permissions().mode() & 0o777;
+        let file = base.join("file");
+        std::fs::write(&file, b"").unwrap();
+        let not_dir = ensure_dir(&file);
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!(fresh_mode & 0o077, 0, "new directory is {fresh_mode:o}");
+        assert_eq!(shared_mode, 0o755);
+        assert!(not_dir.is_err());
     }
 }

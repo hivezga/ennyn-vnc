@@ -52,7 +52,8 @@ pub async fn run(mut stream: TcpStream, cfg: Arc<Config>, id: SessionId) -> Resu
     set_keepalive(&stream);
     let peer = stream.peer_addr()?;
     let cmds = cfg.server_cmds(canonical_ip(peer.ip()));
-    let Some(login) = handshake::authenticate(&mut stream, &cfg.auth).await? else {
+    let Some(login) = handshake::authenticate_with(&mut stream, &cfg.auth, &cfg.pending).await?
+    else {
         return Ok(());
     };
     let source = blocking(|| (cfg.frame_source)()).context("creating frame source")?;

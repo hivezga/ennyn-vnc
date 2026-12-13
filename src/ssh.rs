@@ -85,6 +85,17 @@ pub fn read_authorized_keys(path: &Path) -> Vec<PublicKey> {
     keys
 }
 
+/// The IPv4 address to use instead when binding the IPv6 wildcard failed because the
+/// machine has no IPv6 (booted with `ipv6.disable=1`, for example). Only the default
+/// `[::]` falls back; an explicitly chosen IPv6 address is left to fail.
+pub fn ipv4_fallback(addr: SocketAddr, err: &std::io::Error) -> Option<SocketAddr> {
+    const EAFNOSUPPORT: i32 = 97;
+    let unsupported = err.raw_os_error() == Some(EAFNOSUPPORT)
+        || err.kind() == std::io::ErrorKind::AddrNotAvailable;
+    (unsupported && addr.ip() == std::net::Ipv6Addr::UNSPECIFIED)
+        .then(|| SocketAddr::from(([0, 0, 0, 0], addr.port())))
+}
+
 /// Whether a forward request names the RFB server and nothing else.
 pub fn forward_allowed(host: &str, port: u32, rfb_port: u16) -> bool {
     port == u32::from(rfb_port) && LOOPBACK_NAMES.iter().any(|n| host.eq_ignore_ascii_case(n))
@@ -114,9 +125,24 @@ impl SshServer {
 
     /// Accepts clients until `shutdown` resolves.
     pub async fn run(self, shutdown: impl Future<Output = ()>) -> Result<()> {
-        let listener = TcpListener::bind(self.listen)
-            .await
-            .with_context(|| format!("binding the SSH listener to {}", self.listen))?;
+        let listener = match TcpListener::bind(self.listen).await {
+            Ok(l) => l,
+            Err(e) => match ipv4_fallback(self.listen, &e) {
+                Some(v4) => {
+                    warn!(
+                        "cannot listen on {} ({e}); IPv6 seems to be off, using {v4}",
+                        self.listen
+                    );
+                    TcpListener::bind(v4)
+                        .await
+                        .with_context(|| format!("binding the SSH listener to {v4}"))?
+                }
+                None => {
+                    return Err(e)
+                        .with_context(|| format!("binding the SSH listener to {}", self.listen));
+                }
+            },
+        };
         self.run_on(listener, shutdown).await
     }
 
@@ -290,6 +316,29 @@ mod tests {
         assert!(!forward_allowed("127.0.0.2", 5900, 5900));
         assert!(!forward_allowed("localhost", 5900 + 65536, 5900));
         assert!(!forward_allowed("", 5900, 5900));
+    }
+
+    #[test]
+    fn falls_back_to_ipv4_only_for_the_ipv6_wildcard() {
+        use std::io::{Error, ErrorKind};
+        let wildcard: SocketAddr = "[::]:5922".parse().unwrap();
+        let no_v6 = Error::from_raw_os_error(97);
+        assert_eq!(
+            ipv4_fallback(wildcard, &no_v6),
+            Some("0.0.0.0:5922".parse().unwrap())
+        );
+        assert_eq!(
+            ipv4_fallback(wildcard, &Error::from(ErrorKind::AddrNotAvailable)),
+            Some("0.0.0.0:5922".parse().unwrap())
+        );
+        // A port in use is a real error, not a missing IPv6 stack.
+        assert_eq!(
+            ipv4_fallback(wildcard, &Error::from(ErrorKind::AddrInUse)),
+            None
+        );
+        // An address the user chose is not second-guessed.
+        assert_eq!(ipv4_fallback("[::1]:5922".parse().unwrap(), &no_v6), None);
+        assert_eq!(ipv4_fallback("0.0.0.0:5922".parse().unwrap(), &no_v6), None);
     }
 
     #[test]
