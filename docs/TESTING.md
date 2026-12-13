@@ -43,18 +43,16 @@ Seen in the server log and confirmed by the person at the Mac:
 - Clipboard from the Mac to Linux (text, HTML, RTF).
 - Clipboard from Linux to the Mac, once a request flagged 1 was answered with types only.
 
-Seen in the log but not confirmed as correct on screen: key presses (168 events with Mac
-key codes), left and right button events, wheel events.
+- Typing, right-click and scrolling: reported as working as expected, with the Latin
+  American layout on both sides. This was a general report, not a key-by-key check.
 
 ## Not yet verified with a real Mac
 
-1. That typed characters come out right: ñ, á and ü through the dead key, ¿ ¡ @, Caps
-   Lock, ⌘ and ⌥ shortcuts.
-2. Scroll direction, and that right-click opens a context menu.
-3. Images through the clipboard.
-4. Whether Screen Sharing copes with the server ending its idle prompt connection after
+1. A key-by-key pass: á and ü through the dead key, Caps Lock, ⌘ and ⌥ shortcuts.
+2. Images through the clipboard.
+3. Whether Screen Sharing copes with the server ending its idle prompt connection after
    15 minutes.
-5. The generated launcher on macOS itself (the session above used a hand-typed `ssh -L`).
+4. The generated launcher on macOS itself (the session above used a hand-typed `ssh -L`).
 
 Still out of scope: SRP login (type 36), dynamic resolution, stream encryption, the media
 path.

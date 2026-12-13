@@ -9,15 +9,14 @@ Each milestone lists how it is checked. "Mac check" items are tracked in
 | 2 | `serve` and `passwd`: loopback RFB server, type 30 login against an Argon2id hash | Done | unit tests; live login |
 | 3 | SSH listener: keys only, forward to the RFB port only, ML-KEM only | Done | `tunnel_tests` with OpenSSH 10.6; Mac session |
 | 4 | Screen capture on Hyprland | Done | live frame; Mac session |
-| 5 | Keyboard and pointer injection | Built | pointer live; keys by replay only; Mac check pending |
+| 5 | Keyboard and pointer injection | Done | replay tests; Mac session (general report, no key-by-key pass) |
 | 6 | Clipboard | Done for text | both directions pasted in a Mac session; images untested |
 | 7 | Mac launcher | Done | generation tests; tunnel part run with stubs; Mac check pending |
 | 8 | Packaging: user unit, install notes | Unit file in `contrib/`, not installed by any command | |
 
 ## Next
 
-1. Run the Mac checks in TESTING.md and fix what they find. Scroll direction and the
-   keyboard are the likeliest to need changes.
+1. Run the remaining Mac checks in TESTING.md, the launcher first.
 2. Send the real cursor shape (text beam, hand) instead of always the arrow.
 3. `ennyn-vnc setup`: one command for password, key, firewall hint, unit and launcher.
 4. Remove the dormant media and display-configuration code from `rfb/session.rs`.
