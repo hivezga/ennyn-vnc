@@ -1,0 +1,19 @@
+{"t": 0.0002, "conn": 0, "event": "listening", "bind": "127.0.0.1", "port": 5901, "types": [36, 30, 2, 1], "variant": "local-direct-pref-all-888", "version": 888, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33]}
+{"t": 0.5962, "conn": 1, "event": "connection_open", "peer": "('127.0.0.1', 51358)", "variant": "local-direct-pref-all-888", "server_version": "RFB 003.888"}
+{"t": 0.5966, "conn": 1, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 0.5966, "conn": 1, "event": "offered_security_types", "types": [36, 30, 2, 1]}
+{"t": 2.7947, "conn": 1, "event": "connection_closed_by_client", "partial": ""}
+{"t": 2.7954, "conn": 2, "event": "connection_open", "peer": "('127.0.0.1', 51361)", "variant": "local-direct-pref-all-888", "server_version": "RFB 003.888"}
+{"t": 2.7958, "conn": 2, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 2.796, "conn": 2, "event": "offered_security_types", "types": [36, 30, 2, 1]}
+{"t": 2.802, "conn": 2, "event": "client_selected_security_type", "selected": 36}
+{"t": 2.8026, "conn": 2, "event": "srp_step1", "length": 21, "raw": "000000110000000a656e6e796e2d74657374000000", "ascii": "........ennyn-test..."}
+{"t": 2.8027, "conn": 2, "event": "srp_not_implemented", "note": "probe only records that the client picked 36"}
+{"t": 2.8028, "conn": 2, "event": "login_failed_or_stopped"}
+{"t": 3.8624, "conn": 3, "event": "connection_open", "peer": "('127.0.0.1', 51362)", "variant": "local-direct-pref-all-888", "server_version": "RFB 003.888"}
+{"t": 3.8629, "conn": 3, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 3.8631, "conn": 3, "event": "offered_security_types", "types": [36, 30, 2, 1]}
+{"t": 3.8715, "conn": 3, "event": "client_selected_security_type", "selected": 36}
+{"t": 3.8719, "conn": 3, "event": "srp_step1", "length": 21, "raw": "000000110000000a656e6e796e2d74657374000000", "ascii": "........ennyn-test..."}
+{"t": 3.8719, "conn": 3, "event": "srp_not_implemented", "note": "probe only records that the client picked 36"}
+{"t": 3.872, "conn": 3, "event": "login_failed_or_stopped"}

@@ -1,0 +1,5 @@
+{"t": 0.0002, "conn": 0, "event": "listening", "bind": "127.0.0.1", "port": 5901, "types": [1], "variant": "local-direct-none-only", "version": 889, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33]}
+{"t": 0.7492, "conn": 1, "event": "connection_open", "peer": "('127.0.0.1', 49206)", "variant": "local-direct-none-only", "server_version": "RFB 003.889"}
+{"t": 0.7495, "conn": 1, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 0.7496, "conn": 1, "event": "offered_security_types", "types": [1]}
+{"t": 22.449, "conn": 1, "event": "connection_closed_by_client", "partial": ""}

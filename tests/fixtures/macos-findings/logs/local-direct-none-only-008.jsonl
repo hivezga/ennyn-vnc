@@ -1,0 +1,5 @@
+{"t": 0.0001, "conn": 0, "event": "listening", "bind": "127.0.0.1", "port": 5901, "types": [1], "variant": "local-direct-none-only-008", "version": 8, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33]}
+{"t": 0.5883, "conn": 1, "event": "connection_open", "peer": "('127.0.0.1', 49214)", "variant": "local-direct-none-only-008", "server_version": "RFB 003.008"}
+{"t": 0.5887, "conn": 1, "event": "client_version", "value": "RFB 003.003\n", "raw": "524642203030332e3030330a"}
+{"t": 0.5888, "conn": 1, "event": "rfb33_server_dictated_security_type", "selected": 1, "note": "client answered with a pre-3.7 version; not part of wayshare's handshake"}
+{"t": 22.3285, "conn": 1, "event": "connection_closed_by_client", "partial": ""}

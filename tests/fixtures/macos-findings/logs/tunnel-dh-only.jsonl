@@ -1,0 +1,26 @@
+{"t": 0.0001, "conn": 0, "event": "listening", "bind": "127.0.0.1", "port": 5900, "types": [30], "variant": "tunnel-dh-only", "version": 889, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33]}
+{"t": 13.0839, "conn": 1, "event": "connection_open", "peer": "('127.0.0.1', 57928)", "variant": "tunnel-dh-only", "server_version": "RFB 003.889"}
+{"t": 13.0876, "conn": 1, "event": "connection_closed_by_client", "partial": ""}
+{"t": 13.0935, "conn": 2, "event": "connection_open", "peer": "('127.0.0.1', 57934)", "variant": "tunnel-dh-only", "server_version": "RFB 003.889"}
+{"t": 13.0974, "conn": 2, "event": "connection_closed_by_client", "partial": ""}
+{"t": 13.5674, "conn": 3, "event": "connection_open", "peer": "('127.0.0.1', 57942)", "variant": "tunnel-dh-only", "server_version": "RFB 003.889"}
+{"t": 13.5713, "conn": 3, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 13.5714, "conn": 3, "event": "offered_security_types", "types": [30]}
+{"t": 34.7216, "conn": 3, "event": "connection_closed_by_client", "partial": ""}
+{"t": 34.723, "conn": 4, "event": "connection_open", "peer": "('127.0.0.1', 47642)", "variant": "tunnel-dh-only", "server_version": "RFB 003.889"}
+{"t": 34.7287, "conn": 4, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 34.7287, "conn": 4, "event": "offered_security_types", "types": [30]}
+{"t": 34.733, "conn": 4, "event": "client_selected_security_type", "selected": 30}
+{"t": 34.8959, "conn": 4, "event": "dh_auth", "ok": true, "username": "ennyn-test", "password_matches": true, "password_len": 13}
+{"t": 34.9006, "conn": 4, "event": "client_init", "flags": "0xc1", "shared": true, "apple": true}
+{"t": 34.9006, "conn": 4, "event": "server_init_sent", "apple_extended": true, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33], "raw": "078004382018000100ff00ff00ff10080000000000000021000000000020be500401400000000000000000000000656e6e796e2d70726f6265"}
+{"t": 34.9007, "conn": 4, "event": "login_complete"}
+{"t": 34.9056, "conn": 4, "event": "msg", "type": 33, "name": "ViewerInfo", "version": 1, "app_id": 2, "app_version": [6, 1, 0], "os_version": [26, 7, 2], "feature_bits": [0, 2, 3, 20, 21, 30, 31, 32, 35, 81], "trailing": "", "raw": "2100003e0001000000020000000600000001000000000000001a0000000700000002b0000c0390000000000040000000000000000000000000000000000000000000"}
+{"t": 34.9056, "conn": 4, "event": "msg", "type": 10, "name": "known-length-but-undecoded", "raw": "0a000001"}
+{"t": 34.9057, "conn": 4, "event": "msg", "type": 2, "name": "SetEncodings", "encodings": [1011, 1002, 6, 16, -239, 1104, 1100, -223, 1101, 1105, 1107, 1109, 1110], "names": ["?", "?", "Zlib", "ZRLE", "RichCursor", "CursorAlpha", "CursorPosition", "DesktopSize", "DisplayInfo", "DisplayInfo2", "?", "?", "DeviceInfo"], "raw": "0200000d000003f3000003ea0000000600000010ffffff11000004500000044cffffff210000044d00000451000004530000045500000456"}
+{"t": 34.9057, "conn": 4, "event": "msg", "type": 0, "name": "SetPixelFormat", "bpp": 32, "depth": 32, "big_endian": 0, "true_colour": 1, "red_max": 255, "green_max": 255, "blue_max": 255, "red_shift": 16, "green_shift": 8, "blue_shift": 0, "raw": "000000002020000100ff00ff00ff100800000000"}
+{"t": 34.9204, "conn": 4, "event": "msg", "type": 2, "name": "SetEncodings", "encodings": [1011, 1002, 6, 16, -239, 1104, 1100, -223, 1101, 1105, 1107, 1109, 1110], "names": ["?", "?", "Zlib", "ZRLE", "RichCursor", "CursorAlpha", "CursorPosition", "DesktopSize", "DisplayInfo", "DisplayInfo2", "?", "?", "DeviceInfo"], "raw": "0200000d000003f3000003ea0000000600000010ffffff11000004500000044cffffff210000044d00000451000004530000045500000456"}
+{"t": 34.9205, "conn": 4, "event": "msg", "type": 21, "name": "AutoPasteboard", "cmd": 1, "meaning": "on", "raw": "1500000100000000"}
+{"t": 34.9419, "conn": 4, "event": "msg", "type": 3, "name": "FramebufferUpdateRequest", "incremental": false, "x": 0, "y": 0, "w": 1920, "h": 1080, "raw": "03000000000007800438"}
+{"t": 34.942, "conn": 4, "event": "msg", "type": 9, "name": "AutoFramebufferUpdate", "value": 0, "enabled": true, "x": 0, "y": 0, "w": 1920, "h": 1080, "raw": "09000001000000000000000007800438"}
+{"t": 36.4065, "conn": 4, "event": "connection_closed_by_client", "partial": ""}

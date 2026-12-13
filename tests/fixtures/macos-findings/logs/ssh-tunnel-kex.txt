@@ -1,0 +1,13 @@
+# ssh -v -N -L 5901:localhost:5900 user@linux-host   (macOS defaults)
+debug1: Local version string SSH-2.0-OpenSSH_10.5
+debug1: Remote protocol version 2.0, remote software version OpenSSH_10.6
+debug1: kex: algorithm: ecdh-sha2-nistp256
+debug1: kex: host key algorithm: ssh-ed25519
+debug1: kex: server->client cipher: aes128-gcm@openssh.com MAC: <implicit> compression: none
+debug1: kex: client->server cipher: aes128-gcm@openssh.com MAC: <implicit> compression: none
+
+# same, plus -o KexAlgorithms=^mlkem768x25519-sha256
+debug1: kex: algorithm: mlkem768x25519-sha256
+debug1: kex: host key algorithm: ssh-ed25519
+debug1: kex: server->client cipher: aes128-gcm@openssh.com MAC: <implicit> compression: none
+debug1: kex: client->server cipher: aes128-gcm@openssh.com MAC: <implicit> compression: none

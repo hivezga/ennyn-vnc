@@ -1,0 +1,17 @@
+{"t": 0.0001, "conn": 0, "event": "listening", "bind": "127.0.0.1", "port": 5901, "types": [2], "variant": "local-direct-vncauth-only", "version": 889, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33]}
+{"t": 0.6035, "conn": 1, "event": "connection_open", "peer": "('127.0.0.1', 49211)", "variant": "local-direct-vncauth-only", "server_version": "RFB 003.889"}
+{"t": 0.6039, "conn": 1, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 0.604, "conn": 1, "event": "offered_security_types", "types": [2]}
+{"t": 19.0949, "conn": 1, "event": "connection_closed_by_client", "partial": ""}
+{"t": 0.0002, "conn": 0, "event": "listening", "bind": "127.0.0.1", "port": 5901, "types": [2], "variant": "local-direct-vncauth-only", "version": 889, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33]}
+{"t": 0.4257, "conn": 1, "event": "connection_open", "peer": "('127.0.0.1', 49254)", "variant": "local-direct-vncauth-only", "server_version": "RFB 003.889"}
+{"t": 0.426, "conn": 1, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 0.4262, "conn": 1, "event": "offered_security_types", "types": [2]}
+{"t": 172.4448, "conn": 1, "event": "connection_closed_by_client", "partial": ""}
+{"t": 179.2854, "conn": 2, "event": "connection_open", "peer": "('127.0.0.1', 49277)", "variant": "local-direct-vncauth-only", "server_version": "RFB 003.889"}
+{"t": 179.2858, "conn": 2, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 179.2859, "conn": 2, "event": "offered_security_types", "types": [2]}
+{"t": 197.0412, "conn": 2, "event": "connection_closed_by_client", "partial": ""}
+{"t": 197.0419, "conn": 3, "event": "connection_open", "peer": "('127.0.0.1', 49286)", "variant": "local-direct-vncauth-only", "server_version": "RFB 003.889"}
+{"t": 197.0424, "conn": 3, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 197.0425, "conn": 3, "event": "offered_security_types", "types": [2]}

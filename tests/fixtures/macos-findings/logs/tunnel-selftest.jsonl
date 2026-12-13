@@ -1,0 +1,60 @@
+{"t": 0.0001, "conn": 0, "event": "listening", "bind": "127.0.0.1", "port": 5900, "types": [36, 30, 2, 1], "variant": "tunnel-selftest", "version": 889, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33]}
+{"t": 14.9656, "conn": 1, "event": "connection_open", "peer": "('127.0.0.1', 45726)", "variant": "tunnel-selftest", "server_version": "RFB 003.889"}
+{"t": 14.9689, "conn": 1, "event": "connection_closed_by_client", "partial": ""}
+{"t": 19.1583, "conn": 2, "event": "connection_open", "peer": "('127.0.0.1', 45732)", "variant": "tunnel-selftest", "server_version": "RFB 003.889"}
+{"t": 19.1617, "conn": 2, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 19.1618, "conn": 2, "event": "offered_security_types", "types": [36, 30, 2, 1]}
+{"t": 19.166, "conn": 2, "event": "client_selected_security_type", "selected": 1}
+{"t": 19.1697, "conn": 2, "event": "client_init", "flags": "0x81", "shared": true, "apple": true}
+{"t": 19.1697, "conn": 2, "event": "server_init_sent", "apple_extended": true, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33], "raw": "078004382018000100ff00ff00ff10080000000000000021000000000020be500401400000000000000000000000656e6e796e2d70726f6265"}
+{"t": 19.1697, "conn": 2, "event": "login_complete"}
+{"t": 19.1744, "conn": 2, "event": "msg", "type": 2, "name": "SetEncodings", "encodings": [6, -223], "names": ["Zlib", "DesktopSize"], "raw": "0200000200000006ffffff21"}
+{"t": 19.1744, "conn": 2, "event": "msg", "type": 3, "name": "FramebufferUpdateRequest", "incremental": false, "x": 0, "y": 0, "w": 1920, "h": 1080, "raw": "03000000000007800438"}
+{"t": 19.4985, "conn": 2, "event": "msg", "type": 4, "name": "KeyEvent", "down": true, "keysym": "0xff0d", "raw": "040100000000ff0d"}
+{"t": 19.4986, "conn": 2, "event": "msg", "type": 16, "name": "EncryptedEvent", "flags": 1, "block_encrypted": "ff010000006100000000000000000000", "decrypted_with": "none (no session key for this security type; shown as sent)", "key_down": true, "keysym": "0x61", "kvk": "0x00", "kvk_valid_flag": true, "raw": "1001ff010000006100000000000000000000"}
+{"t": 19.4987, "conn": 2, "event": "msg", "type": 26, "name": "SetKeyboardInputSource", "payload": "000100027573", "version": 1, "input_source": "us", "raw": "1a000006000100027573"}
+{"t": 19.4987, "conn": 2, "event": "msg", "type": 3, "name": "FramebufferUpdateRequest", "incremental": true, "x": 0, "y": 0, "w": 1920, "h": 1080, "raw": "03010000000007800438"}
+{"t": 19.5748, "conn": 2, "event": "unknown_message", "type": 99, "raw": "63", "note": "length unknown, stream out of sync; following bytes dumped raw"}
+{"t": 19.5748, "conn": 2, "event": "raw_after_unknown", "raw": "010203"}
+{"t": 19.5751, "conn": 2, "event": "connection_closed_by_client", "partial": ""}
+{"t": 19.5754, "conn": 3, "event": "connection_open", "peer": "('127.0.0.1', 45738)", "variant": "tunnel-selftest", "server_version": "RFB 003.889"}
+{"t": 19.5831, "conn": 3, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 19.5832, "conn": 3, "event": "offered_security_types", "types": [36, 30, 2, 1]}
+{"t": 19.5872, "conn": 3, "event": "client_selected_security_type", "selected": 2}
+{"t": 19.5925, "conn": 3, "event": "vnc_auth", "ok": true}
+{"t": 19.597, "conn": 3, "event": "client_init", "flags": "0x81", "shared": true, "apple": true}
+{"t": 19.5971, "conn": 3, "event": "server_init_sent", "apple_extended": true, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33], "raw": "078004382018000100ff00ff00ff10080000000000000021000000000020be500401400000000000000000000000656e6e796e2d70726f6265"}
+{"t": 19.5971, "conn": 3, "event": "login_complete"}
+{"t": 19.6016, "conn": 3, "event": "msg", "type": 2, "name": "SetEncodings", "encodings": [6, -223], "names": ["Zlib", "DesktopSize"], "raw": "0200000200000006ffffff21"}
+{"t": 19.6016, "conn": 3, "event": "msg", "type": 3, "name": "FramebufferUpdateRequest", "incremental": false, "x": 0, "y": 0, "w": 1920, "h": 1080, "raw": "03000000000007800438"}
+{"t": 19.8114, "conn": 3, "event": "msg", "type": 4, "name": "KeyEvent", "down": true, "keysym": "0xff0d", "raw": "040100000000ff0d"}
+{"t": 19.8114, "conn": 3, "event": "msg", "type": 16, "name": "EncryptedEvent", "flags": 1, "block_encrypted": "ff010000006100000000000000000000", "decrypted_with": "none (no session key for this security type; shown as sent)", "key_down": true, "keysym": "0x61", "kvk": "0x00", "kvk_valid_flag": true, "raw": "1001ff010000006100000000000000000000"}
+{"t": 19.8115, "conn": 3, "event": "msg", "type": 26, "name": "SetKeyboardInputSource", "payload": "000100027573", "version": 1, "input_source": "us", "raw": "1a000006000100027573"}
+{"t": 19.8115, "conn": 3, "event": "msg", "type": 3, "name": "FramebufferUpdateRequest", "incremental": true, "x": 0, "y": 0, "w": 1920, "h": 1080, "raw": "03010000000007800438"}
+{"t": 19.8716, "conn": 3, "event": "unknown_message", "type": 99, "raw": "63", "note": "length unknown, stream out of sync; following bytes dumped raw"}
+{"t": 19.8716, "conn": 3, "event": "raw_after_unknown", "raw": "010203"}
+{"t": 19.8717, "conn": 3, "event": "connection_closed_by_client", "partial": ""}
+{"t": 19.872, "conn": 4, "event": "connection_open", "peer": "('127.0.0.1', 45742)", "variant": "tunnel-selftest", "server_version": "RFB 003.889"}
+{"t": 19.8794, "conn": 4, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 19.8795, "conn": 4, "event": "offered_security_types", "types": [36, 30, 2, 1]}
+{"t": 19.884, "conn": 4, "event": "client_selected_security_type", "selected": 30}
+{"t": 20.007, "conn": 4, "event": "dh_auth", "ok": true, "username": "ennyn-test", "password_matches": true, "password_len": 13}
+{"t": 20.0118, "conn": 4, "event": "client_init", "flags": "0x81", "shared": true, "apple": true}
+{"t": 20.0118, "conn": 4, "event": "server_init_sent", "apple_extended": true, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33], "raw": "078004382018000100ff00ff00ff10080000000000000021000000000020be500401400000000000000000000000656e6e796e2d70726f6265"}
+{"t": 20.0118, "conn": 4, "event": "login_complete"}
+{"t": 20.0164, "conn": 4, "event": "msg", "type": 2, "name": "SetEncodings", "encodings": [6, -223], "names": ["Zlib", "DesktopSize"], "raw": "0200000200000006ffffff21"}
+{"t": 20.0164, "conn": 4, "event": "msg", "type": 3, "name": "FramebufferUpdateRequest", "incremental": false, "x": 0, "y": 0, "w": 1920, "h": 1080, "raw": "03000000000007800438"}
+{"t": 20.2313, "conn": 4, "event": "msg", "type": 4, "name": "KeyEvent", "down": true, "keysym": "0xff0d", "raw": "040100000000ff0d"}
+{"t": 20.2327, "conn": 4, "event": "msg", "type": 16, "name": "EncryptedEvent", "flags": 1, "block_encrypted": "48e1735a05d6e55fe593af9d21096d58", "block_plain": "ff010000006100000000000000000000", "decrypted_with": "dh-session-key", "key_down": true, "keysym": "0x61", "kvk": "0x00", "kvk_valid_flag": true, "raw": "100148e1735a05d6e55fe593af9d21096d58"}
+{"t": 20.2327, "conn": 4, "event": "msg", "type": 26, "name": "SetKeyboardInputSource", "payload": "000100027573", "version": 1, "input_source": "us", "raw": "1a000006000100027573"}
+{"t": 20.2328, "conn": 4, "event": "msg", "type": 3, "name": "FramebufferUpdateRequest", "incremental": true, "x": 0, "y": 0, "w": 1920, "h": 1080, "raw": "03010000000007800438"}
+{"t": 20.2881, "conn": 4, "event": "unknown_message", "type": 99, "raw": "63", "note": "length unknown, stream out of sync; following bytes dumped raw"}
+{"t": 20.2881, "conn": 4, "event": "raw_after_unknown", "raw": "010203"}
+{"t": 20.2882, "conn": 4, "event": "connection_closed_by_client", "partial": ""}
+{"t": 20.2887, "conn": 5, "event": "connection_open", "peer": "('127.0.0.1', 45752)", "variant": "tunnel-selftest", "server_version": "RFB 003.889"}
+{"t": 20.294, "conn": 5, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 20.2941, "conn": 5, "event": "offered_security_types", "types": [36, 30, 2, 1]}
+{"t": 20.2977, "conn": 5, "event": "client_selected_security_type", "selected": 36}
+{"t": 20.2978, "conn": 5, "event": "srp_step1", "length": 5, "raw": "68656c6c6f", "ascii": "hello"}
+{"t": 20.2978, "conn": 5, "event": "srp_not_implemented", "note": "probe only records that the client picked 36"}
+{"t": 20.2979, "conn": 5, "event": "login_failed_or_stopped"}

@@ -1,0 +1,31 @@
+[package]
+name = "ennyn-vnc"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.89"
+description = "Lets the Mac's built-in Screen Sharing app control a Wayland desktop through an SSH tunnel"
+
+[dependencies]
+aes = "0.9.3"
+anyhow = "1.0.104"
+bytes = "1.12.1"
+flate2 = "1.1.10"
+hmac = "0.13.0"
+md-5 = "0.11.0"
+num-bigint = "0.5.1"
+pbkdf2 = "0.13.0"
+rand = "0.10.3"
+sha1 = "0.11.0"
+sha2 = "0.11.1"
+socket2 = "0.6.5"
+subtle = "2.6.1"
+tokio = { version = "1.53.3", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+serde_json = "1.0.154"
+tokio = { version = "1.53.3", features = ["test-util"] }
+
+[profile.release]
+strip = true

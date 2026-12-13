@@ -1,0 +1,13 @@
+{"t": 0.0002, "conn": 0, "event": "listening", "bind": "127.0.0.1", "port": 5901, "types": [36, 30, 2, 1], "variant": "local-direct-pref-all", "version": 889, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33]}
+{"t": 0.0001, "conn": 0, "event": "listening", "bind": "127.0.0.1", "port": 5901, "types": [36, 30, 2, 1], "variant": "local-direct-pref-all", "version": 889, "cmds": [0, 2, 3, 4, 5, 6, 9, 11, 21, 31, 33]}
+{"t": 11.7983, "conn": 1, "event": "connection_open", "peer": "('127.0.0.1', 49195)", "variant": "local-direct-pref-all", "server_version": "RFB 003.889"}
+{"t": 11.7986, "conn": 1, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 11.7987, "conn": 1, "event": "offered_security_types", "types": [36, 30, 2, 1]}
+{"t": 53.7612, "conn": 1, "event": "connection_closed_by_client", "partial": ""}
+{"t": 53.762, "conn": 2, "event": "connection_open", "peer": "('127.0.0.1', 49203)", "variant": "local-direct-pref-all", "server_version": "RFB 003.889"}
+{"t": 53.7623, "conn": 2, "event": "client_version", "value": "RFB 003.889\n", "raw": "524642203030332e3838390a"}
+{"t": 53.7624, "conn": 2, "event": "offered_security_types", "types": [36, 30, 2, 1]}
+{"t": 53.7705, "conn": 2, "event": "client_selected_security_type", "selected": 36}
+{"t": 53.7709, "conn": 2, "event": "srp_step1", "length": 16, "raw": "0000000c0000000561646d696e000000", "ascii": "........admin..."}
+{"t": 53.7709, "conn": 2, "event": "srp_not_implemented", "note": "probe only records that the client picked 36"}
+{"t": 53.771, "conn": 2, "event": "login_failed_or_stopped"}
