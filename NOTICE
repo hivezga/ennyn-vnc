@@ -6,7 +6,8 @@ This product includes software from wayshare
 Version 2.0. The files taken from wayshare carry a header naming their origin;
 files changed for Ennyn-vnc list the changes under that header.
 
-Copied from wayshare: src/auth.rs, src/source.rs, src/encode.rs, src/rfb/,
+Copied from wayshare: src/auth.rs, src/source.rs, src/cursor.rs,
+src/encode.rs, src/rfb/,
 src/input/, src/clipboard/, src/capture/, src/display/,
 tests/fixtures/wayshare/. The launcher script in src/launcher.rs and the
 fixtures in tests/fixtures/macos-findings/ are Ennyn-vnc's own.

@@ -137,9 +137,14 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
     let name = settings.name.clone().unwrap_or_else(config::host_name);
     let mut cfg = rfb::Config::new(name, 1920, 1080, auth);
     if !test_pattern {
-        let output = backend::pick_output(settings.output.as_deref(), &backend::monitors()?)?;
+        let monitors = backend::monitors()?;
+        let output = backend::pick_output(settings.output.as_deref(), &monitors)?;
+        let scale = monitors
+            .iter()
+            .find(|m| m.name == output)
+            .map_or(1.0, |m| m.scale);
         cfg.frame_source = backend::capture_factory(output.clone());
-        cfg.cursor_source = Arc::new(|| Box::new(backend::NoCursor));
+        cfg.cursor_source = backend::cursor_factory(scale);
         if settings.clipboard {
             match ennyn_vnc::clipboard::wayland::WaylandClipboard::spawn() {
                 Ok(cb) => {

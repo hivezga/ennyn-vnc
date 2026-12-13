@@ -14,11 +14,17 @@ use crate::capture::CaptureSource;
 use crate::input::{InputFactory, InputSink, KeyboardConfig, PointerConfig};
 use crate::source::{CursorImage, CursorSource, Frame, FrameSource, FrameSourceFactory};
 
+fn one() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Deserialize, Clone, PartialEq)]
 pub struct Monitor {
     pub name: String,
     pub width: u32,
     pub height: u32,
+    #[serde(default = "one")]
+    pub scale: f64,
     #[serde(default)]
     pub focused: bool,
     #[serde(default)]
@@ -120,17 +126,36 @@ pub fn capture_factory(output: String) -> FrameSourceFactory {
     })
 }
 
-/// Sends no cursor image: the compositor's own cursor is already in the captured frames.
-pub struct NoCursor;
+/// The pointer image the viewer draws at its own mouse position. Screen Sharing hides the
+/// Mac's cursor over the remote picture and Hyprland does not paint its cursor into
+/// captures, so without an image there is no visible pointer at all. It is always the
+/// theme's arrow: the shape does not follow what the desktop would show.
+struct PointerImage(CursorImage);
 
-impl CursorSource for NoCursor {
+impl CursorSource for PointerImage {
     fn image(&self) -> Option<&CursorImage> {
-        None
+        Some(&self.0)
     }
 
     fn position(&self) -> Option<(u16, u16)> {
         None
     }
+}
+
+/// The cursor theme's arrow at the monitor's scale, or a plain built-in arrow when no
+/// theme can be read (for example a server started without the session's XCURSOR_THEME).
+pub fn cursor_factory(scale: f64) -> crate::source::CursorSourceFactory {
+    let themed = match crate::cursor::default_pointer(scale) {
+        Ok(img) => Some(img),
+        Err(e) => {
+            info!("cursor theme unavailable, using the built-in arrow: {e:#}");
+            None
+        }
+    };
+    Arc::new(move || match &themed {
+        Some(img) => Box::new(PointerImage(img.clone())) as Box<dyn CursorSource>,
+        None => Box::new(crate::source::TestCursor::default()),
+    })
 }
 
 /// Virtual keyboard and pointer bound to `output`.
@@ -157,6 +182,7 @@ mod tests {
             name: name.into(),
             width: 1920,
             height: 1080,
+            scale: 1.0,
             focused,
             disabled,
         }
@@ -184,6 +210,7 @@ mod tests {
                 name: "DP-1".into(),
                 width: 3440,
                 height: 1440,
+                scale: 1.0,
                 focused: false,
                 disabled: false
             }]

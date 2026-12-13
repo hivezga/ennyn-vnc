@@ -61,10 +61,10 @@ Copied at commit `257791a4`, Apache-2.0, each file carrying an origin header (se
 | Clipboard | `src/clipboard/*` | no |
 | Capture | `src/capture/*`, `src/encode.rs` (only `Rect`) | GL tile differ removed |
 | Display messages | `src/display/{mod,apple}.rs` | compositor control removed; Wayland connection from the environment only |
-| Misc | `src/source.rs`, `src/auth.rs` | RDP authenticator removed |
+| Misc | `src/source.rs`, `src/auth.rs`, `src/cursor.rs` | RDP authenticator removed |
 
 Not copied: RDP, the high-performance media path (HEVC/H.264 encoders, RTP, audio), mDNS,
-display reconfiguration, the cursor theme loader and wayshare's setup and service commands. `rfb/media.rs` and
+display reconfiguration and wayshare's setup and service commands. `rfb/media.rs` and
 `display/apple.rs` remain because `session.rs` refers to them; messages 18, 28 and 29 are
 never advertised, so the client never sends them.
 
@@ -86,8 +86,9 @@ All three use Wayland protocols directly; no portal or PipeWire is involved.
 - Capture: `ext-image-copy-capture-v1`, falling back to `wlr-screencopy`, read back to CPU
   memory (through `wl_shm` when the GPU buffer cannot be mapped, as on the development
   machine). One output is shared: the configured one, else the only one, else the focused
-  one when the server starts. The compositor's cursor is part of the captured picture and
-  no separate cursor image is sent, so the viewer shows it alongside the Mac's own.
+  one when the server starts. Hyprland does not paint its cursor into the capture and Screen Sharing
+  hides the Mac's own cursor over the picture, so the server sends the cursor theme's
+  arrow as a cursor image (`src/cursor.rs`) and the viewer draws it at the pointer.
 - Input: `zwp_virtual_keyboard_v1` and `zwlr_virtual_pointer_v1`.
 - Clipboard: `ext_data_control_v1`.
 

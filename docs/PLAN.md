@@ -18,8 +18,7 @@ Each milestone lists how it is checked. "Mac check" items are tracked in
 
 1. Run the Mac checks in TESTING.md and fix what they find. Scroll direction and the
    keyboard are the likeliest to need changes.
-2. Hide the compositor cursor during a session and send the cursor image separately, as
-   wayshare does, to remove the doubled cursor.
+2. Send the real cursor shape (text beam, hand) instead of always the arrow.
 3. `ennyn-vnc setup`: one command for password, key, firewall hint, unit and launcher.
 4. Remove the dormant media and display-configuration code from `rfb/session.rs`.
 5. Decide on SRP (type 36) once it can be tested against the real client.

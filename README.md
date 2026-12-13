@@ -114,7 +114,8 @@ Set `ENNYN_LOG=debug` for detailed logs.
 
 - One monitor is shared, at its own resolution. Resizing the Screen Sharing window does
   not change the remote resolution.
-- The remote cursor is drawn into the picture, so you see it together with the Mac's own.
+- The pointer is always the cursor theme's arrow; it does not change shape over text or
+  links.
 - No sound, and no "high performance" mode.
 - The first, idle connection Screen Sharing makes while its password prompt is open is
   dropped after 15 minutes.
