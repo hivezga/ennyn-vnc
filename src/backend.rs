@@ -189,4 +189,37 @@ mod tests {
             }]
         );
     }
+
+    /// The Mac in the findings uses the Latin American layout; the keymap built for it
+    /// must be one xkbcommon accepts.
+    #[test]
+    fn latam_keymap_compiles() {
+        let cfg = KeyboardConfig {
+            layout: "latam".into(),
+            ..KeyboardConfig::default()
+        };
+        let text = crate::input::keyboard::keymap_text(&cfg, &[]);
+        let path = std::env::temp_dir().join(format!("ennyn-keymap-{}.xkb", std::process::id()));
+        std::fs::write(&path, &text).unwrap();
+        let out = std::process::Command::new("xkbcli")
+            .args(["compile-keymap", "--keymap"])
+            .arg(&path)
+            .output();
+        std::fs::remove_file(&path).unwrap();
+        let Ok(out) = out else {
+            eprintln!("xkbcli not installed; skipping");
+            return;
+        };
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let compiled = String::from_utf8_lossy(&out.stdout);
+        assert!(compiled.contains("ntilde"), "no ñ in the compiled keymap");
+        assert!(
+            compiled.contains("dead_acute"),
+            "no dead acute in the compiled keymap"
+        );
+    }
 }

@@ -8,7 +8,7 @@ session and opens two listeners.
 Mac                                   Linux (user session)
 Screen Sharing ── vnc://localhost:N ─┐
                                      │ ssh -L N:localhost:5900 -p 5922
-ssh ─────────────────────────────────┴──► SSH listener  0.0.0.0:5922
+ssh ─────────────────────────────────┴──► SSH listener  [::]:5922
                                               │ direct-tcpip, loopback only
                                               ▼
                                           RFB listener  127.0.0.1:5900
@@ -57,14 +57,14 @@ Copied at commit `257791a4`, Apache-2.0, each file carrying an origin header (se
 |---|---|---|
 | Protocol | `src/rfb/*` | `handshake.rs`, `session.rs` (below) |
 | Input mapping | `src/input/{keyboard,kvk,keysym,pointer,evdev}.rs` | no |
-| Input injection | `src/input/wayland.rs` | Wayland connection only |
-| Clipboard | `src/clipboard/*` | Wayland connection only |
-| Capture | `src/capture/*` | Wayland connection, `Rect` moved |
-| Display messages | `src/display/{mod,apple}.rs` | compositor control removed |
-| Misc | `src/source.rs`, `src/auth.rs`, `src/cursor.rs` | RDP authenticator removed |
+| Input injection | `src/input/wayland.rs` | no |
+| Clipboard | `src/clipboard/*` | no |
+| Capture | `src/capture/*`, `src/encode.rs` (only `Rect`) | GL tile differ removed |
+| Display messages | `src/display/{mod,apple}.rs` | compositor control removed; Wayland connection from the environment only |
+| Misc | `src/source.rs`, `src/auth.rs` | RDP authenticator removed |
 
 Not copied: RDP, the high-performance media path (HEVC/H.264 encoders, RTP, audio), mDNS,
-display reconfiguration and wayshare's setup and service commands. `rfb/media.rs` and
+display reconfiguration, the cursor theme loader and wayshare's setup and service commands. `rfb/media.rs` and
 `display/apple.rs` remain because `session.rs` refers to them; messages 18, 28 and 29 are
 never advertised, so the client never sends them.
 
@@ -84,12 +84,28 @@ never advertised, so the client never sends them.
 All three use Wayland protocols directly; no portal or PipeWire is involved.
 
 - Capture: `ext-image-copy-capture-v1`, falling back to `wlr-screencopy`, read back to CPU
-  memory. One output is shared, chosen in the config.
+  memory (through `wl_shm` when the GPU buffer cannot be mapped, as on the development
+  machine). One output is shared: the configured one, else the only one, else the focused
+  one when the server starts. The compositor's cursor is part of the captured picture and
+  no separate cursor image is sent, so the viewer shows it alongside the Mac's own.
 - Input: `zwp_virtual_keyboard_v1` and `zwlr_virtual_pointer_v1`.
 - Clipboard: `ext_data_control_v1`.
+
+## New code
+
+| File | Purpose |
+|---|---|
+| `src/main.rs` | `serve`, `passwd`, `launcher`, `check` |
+| `src/ssh.rs` | the SSH listener and its forward policy |
+| `src/passwd.rs` | the Argon2id password file |
+| `src/config.rs` | `config.toml` and file locations |
+| `src/backend.rs` | monitor choice (Hyprland's request socket) and backend factories |
+| `src/launcher.rs` | the Mac `.command` script |
 
 ## Tests
 
 `src/replay_tests.rs` replays the recorded client bytes in
 `tests/fixtures/macos-findings/logs` through the parser, the handshake and a full session.
+`src/tunnel_tests.rs` drives the SSH listener with the system `ssh` client. See
+[TESTING.md](TESTING.md) for what is and is not verified.
 `tests/fixtures/macos-findings/FINDINGS.md` is the source of truth for client behaviour.

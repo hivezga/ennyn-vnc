@@ -21,7 +21,30 @@ fn host_ok(host: &str) -> bool {
 
 /// `host_key` is the server's public key line (`ssh-ed25519 AAAA...`); when given, the
 /// script accepts that key only.
-pub fn script(host: &str, ssh_port: u16, rfb_port: u16, host_key: Option<&str>) -> Result<String> {
+pub fn script(
+    host: &str,
+    ssh_port: u16,
+    rfb_port: u16,
+    host_key: Option<&str>,
+    ssh_key: Option<&str>,
+) -> Result<String> {
+    let ssh_key = match ssh_key {
+        Some(path) => {
+            let (home, rest) = match path.strip_prefix("~/") {
+                Some(rest) => ("$HOME/", rest),
+                None => ("", path),
+            };
+            ensure!(
+                !rest.is_empty()
+                    && rest
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/')),
+                "key path {path:?} may only use letters, digits, '.', '-', '_', '/' and a leading ~/"
+            );
+            format!("{home}{rest}")
+        }
+        None => String::new(),
+    };
     ensure!(
         host_ok(host),
         "host {host:?} must be a host name or IP address"
@@ -48,7 +71,8 @@ pub fn script(host: &str, ssh_port: u16, rfb_port: u16, host_key: Option<&str>) 
         .replace("@HOST@", host)
         .replace("@SSH_PORT@", &ssh_port.to_string())
         .replace("@RFB_PORT@", &rfb_port.to_string())
-        .replace("@KNOWN_HOST@", &known))
+        .replace("@KNOWN_HOST@", &known)
+        .replace("@SSH_KEY@", &ssh_key))
 }
 
 const TEMPLATE: &str = r#"#!/bin/bash
@@ -59,7 +83,7 @@ const TEMPLATE: &str = r#"#!/bin/bash
 HOST="${ENNYN_HOST:-@HOST@}"      # the Linux machine
 SSH_PORT="@SSH_PORT@"             # Ennyn-vnc's SSH listener
 RFB_PORT="@RFB_PORT@"             # the RFB server on the Linux machine's loopback
-SSH_KEY="${ENNYN_SSH_KEY:-}"      # optional private key file; default: your usual keys
+SSH_KEY="${ENNYN_SSH_KEY:-@SSH_KEY@}"   # private key file on this Mac; empty means your usual keys
 KNOWN_HOST="@KNOWN_HOST@"         # the server's host key; empty means ask on first use
 
 set -u
@@ -125,16 +149,25 @@ mod tests {
             5922,
             5900,
             Some("ssh-ed25519 AAAAC3Nz+/= comment"),
+            Some("~/.ssh/ennyn_test"),
         )
         .unwrap();
         assert!(s.contains("HOST=\"${ENNYN_HOST:-desk.local}\""));
         assert!(s.contains("KNOWN_HOST=\"[desk.local]:5922 ssh-ed25519 AAAAC3Nz+/=\""));
+        assert!(s.contains("SSH_KEY=\"${ENNYN_SSH_KEY:-$HOME/.ssh/ennyn_test}\""));
         assert!(!s.contains('@') || !s.contains("@HOST@"));
-        for left in ["@HOST@", "@SSH_PORT@", "@RFB_PORT@", "@KNOWN_HOST@"] {
+        for left in [
+            "@HOST@",
+            "@SSH_PORT@",
+            "@RFB_PORT@",
+            "@KNOWN_HOST@",
+            "@SSH_KEY@",
+        ] {
             assert!(!s.contains(left), "{left} left in the script");
         }
-        let s = script("192.168.1.20", 5922, 5900, None).unwrap();
+        let s = script("192.168.1.20", 5922, 5900, None, None).unwrap();
         assert!(s.contains("KNOWN_HOST=\"\""));
+        assert!(s.contains("SSH_KEY=\"${ENNYN_SSH_KEY:-}\""));
     }
 
     #[test]
@@ -148,16 +181,26 @@ mod tests {
             "a\"b",
             "a`b`",
         ] {
-            assert!(script(bad, 5922, 5900, None).is_err(), "{bad:?}");
+            assert!(script(bad, 5922, 5900, None, None).is_err(), "{bad:?}");
         }
-        assert!(script("h", 5922, 5900, Some("ssh-ed25519 AAAA\"$(x)")).is_err());
-        assert!(script("h", 5922, 5900, Some("ssh-ed25519")).is_err());
-        assert!(script("fe80::1", 5922, 5900, None).is_ok());
+        assert!(script("h", 5922, 5900, Some("ssh-ed25519 AAAA\"$(x)"), None).is_err());
+        assert!(script("h", 5922, 5900, Some("ssh-ed25519"), None).is_err());
+        assert!(script("fe80::1", 5922, 5900, None, None).is_ok());
+        for bad in ["", "~/", "a b", "$(x)", "~/.ssh/k;x", "a\"b"] {
+            assert!(script("h", 5922, 5900, None, Some(bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
     fn generated_script_is_valid_bash() {
-        let s = script("desk.local", 5922, 5900, Some("ssh-ed25519 AAAA")).unwrap();
+        let s = script(
+            "desk.local",
+            5922,
+            5900,
+            Some("ssh-ed25519 AAAA"),
+            Some("~/.ssh/k"),
+        )
+        .unwrap();
         let path = std::env::temp_dir().join(format!("ennyn-launcher-{}.sh", std::process::id()));
         std::fs::write(&path, s).unwrap();
         let ok = std::process::Command::new("bash")

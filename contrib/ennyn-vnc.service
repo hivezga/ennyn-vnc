@@ -1,0 +1,18 @@
+# systemd user unit. Install:
+#   cp contrib/ennyn-vnc.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now ennyn-vnc
+# The server needs the desktop session's WAYLAND_DISPLAY; Hyprland sessions started through
+# uwsm export it to the user manager. Check with: systemctl --user show-environment
+[Unit]
+Description=Ennyn-vnc: Screen Sharing access to this desktop over SSH
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.cargo/bin/ennyn-vnc serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

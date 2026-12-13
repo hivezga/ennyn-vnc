@@ -45,6 +45,10 @@ enum Command {
         /// Address of this machine as the Mac reaches it (host name or IP).
         #[arg(long)]
         host: String,
+        /// Private key file on the Mac to log in with, such as ~/.ssh/id_ed25519.
+        /// Default: whatever keys ssh on the Mac uses by itself.
+        #[arg(long, value_name = "PATH")]
+        ssh_key: Option<String>,
         /// Where to write it. Default: ./ennyn-connect.command
         #[arg(long, short)]
         output: Option<PathBuf>,
@@ -72,7 +76,11 @@ fn main() -> Result<()> {
             no_ssh,
         } => serve(&dir, test_pattern, no_ssh),
         Command::Passwd { user } => passwd(&dir, user),
-        Command::Launcher { host, output } => write_launcher(&dir, &host, output),
+        Command::Launcher {
+            host,
+            ssh_key,
+            output,
+        } => write_launcher(&dir, &host, ssh_key.as_deref(), output),
         Command::Check => check(&dir),
     }
 }
@@ -206,7 +214,12 @@ async fn shutdown_signal() {
     }
 }
 
-fn write_launcher(dir: &Path, host: &str, output: Option<PathBuf>) -> Result<()> {
+fn write_launcher(
+    dir: &Path,
+    host: &str,
+    ssh_key: Option<&str>,
+    output: Option<PathBuf>,
+) -> Result<()> {
     let settings = Settings::load(dir)?;
     config::ensure_dir(dir)?;
     let key = ssh::load_or_create_host_key(&dir.join("ssh_host_ed25519_key"))?;
@@ -219,6 +232,7 @@ fn write_launcher(dir: &Path, host: &str, output: Option<PathBuf>) -> Result<()>
         settings.ssh_listen.port(),
         settings.rfb_port,
         Some(&key_line),
+        ssh_key,
     )?;
     let path = output.unwrap_or_else(|| PathBuf::from("ennyn-connect.command"));
     std::fs::write(&path, script).with_context(|| format!("writing {}", path.display()))?;

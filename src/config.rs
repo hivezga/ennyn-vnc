@@ -20,7 +20,7 @@ pub struct Settings {
     pub name: Option<String>,
     /// Loopback port of the RFB server.
     pub rfb_port: u16,
-    /// Address of the SSH listener.
+    /// Address of the SSH listener. Default `[::]:5922`, which takes IPv4 and IPv6.
     pub ssh_listen: SocketAddr,
     /// Inject the viewer's keyboard and pointer.
     pub input: bool,
@@ -53,7 +53,8 @@ impl Default for Settings {
             output: None,
             name: None,
             rfb_port: DEFAULT_RFB_PORT,
-            ssh_listen: SocketAddr::from(([0, 0, 0, 0], DEFAULT_SSH_PORT)),
+            // `[::]` also accepts IPv4 on Linux unless net.ipv6.bindv6only is set.
+            ssh_listen: SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, DEFAULT_SSH_PORT)),
             input: true,
             clipboard: true,
             keyboard: Keyboard::default(),
