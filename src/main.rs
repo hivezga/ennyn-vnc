@@ -137,32 +137,33 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
     let name = settings.name.clone().unwrap_or_else(config::host_name);
     let mut cfg = rfb::Config::new(name, 1920, 1080, auth);
     if !test_pattern {
-        let monitors = backend::monitors()?;
+        let desktop = backend::detect(settings.desktop)?;
+        let monitors = backend::monitors(desktop)?;
         let output = backend::pick_output(settings.output.as_deref(), &monitors)?;
-        let scale = monitors
+        let monitor = monitors
             .iter()
             .find(|m| m.name == output)
-            .map_or(1.0, |m| m.scale);
-        cfg.frame_source = backend::capture_factory(output.clone());
-        cfg.cursor_source = backend::cursor_factory(scale);
-        if settings.clipboard {
-            match ennyn_vnc::clipboard::wayland::WaylandClipboard::spawn() {
-                Ok(cb) => {
-                    let cb: Arc<dyn ennyn_vnc::clipboard::ClipboardBackend> = Arc::new(cb);
-                    cfg.clipboard =
-                        Some(Arc::new(ennyn_vnc::clipboard::TextBridge::new(cb.clone())));
-                    cfg.clipboard_backend = Some(cb);
-                }
-                Err(e) => warn!("clipboard sharing is off: {e:#}"),
-            }
-        }
-        if settings.input {
-            let keyboard = KeyboardConfig {
-                layout: settings.keyboard.layout.clone(),
-                variant: settings.keyboard.variant.clone(),
-                ..KeyboardConfig::default()
-            };
-            cfg.input = Some(backend::input_factory(output, keyboard));
+            .expect("pick_output returns a listed monitor")
+            .clone();
+        info!(%desktop, output = %monitor.name, "sharing");
+        let keyboard = KeyboardConfig {
+            layout: settings.keyboard.layout.clone(),
+            variant: settings.keyboard.variant.clone(),
+            ..KeyboardConfig::default()
+        };
+        let b = backend::open(
+            desktop,
+            &monitor,
+            keyboard,
+            settings.input,
+            settings.clipboard,
+        )?;
+        cfg.frame_source = b.frame_source;
+        cfg.cursor_source = backend::cursor_factory(monitor.scale);
+        cfg.input = b.input;
+        if let Some(cb) = b.clipboard {
+            cfg.clipboard = Some(Arc::new(ennyn_vnc::clipboard::TextBridge::new(cb.clone())));
+            cfg.clipboard_backend = Some(cb);
         }
     }
 
@@ -273,20 +274,26 @@ fn check(dir: &Path) -> Result<()> {
         "keyboard layout     {} {}",
         settings.keyboard.layout, settings.keyboard.variant
     );
-    match backend::monitors() {
-        Ok(m) => {
-            for mon in &m {
-                println!(
-                    "monitor             {} {}x{}",
-                    mon.name, mon.width, mon.height
-                );
-            }
-            match backend::pick_output(settings.output.as_deref(), &m) {
-                Ok(o) => println!("sharing             {o}"),
-                Err(e) => println!("sharing             (error: {e:#})"),
+    match backend::detect(settings.desktop) {
+        Ok(desktop) => {
+            println!("desktop             {desktop}");
+            match backend::monitors(desktop) {
+                Ok(m) => {
+                    for mon in &m {
+                        println!(
+                            "monitor             {} {}x{}",
+                            mon.name, mon.width, mon.height
+                        );
+                    }
+                    match backend::pick_output(settings.output.as_deref(), &m) {
+                        Ok(o) => println!("sharing             {o}"),
+                        Err(e) => println!("sharing             (error: {e:#})"),
+                    }
+                }
+                Err(e) => println!("monitors            (error: {e:#})"),
             }
         }
-        Err(e) => println!("monitors            (error: {e:#})"),
+        Err(e) => println!("desktop             (error: {e:#})"),
     }
     Ok(())
 }

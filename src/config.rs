@@ -13,8 +13,10 @@ pub const DEFAULT_SSH_PORT: u16 = 5922;
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    /// Monitor to share, as Hyprland names it (`hyprctl monitors`). Default: the only
-    /// monitor, or the focused one when there are several.
+    /// Desktop to drive: `hyprland`, `gnome` or `kde`. Default: detected.
+    pub desktop: Option<crate::backend::Desktop>,
+    /// Monitor to share, by connector name (`ennyn-vnc check` lists them). Default: the only
+    /// monitor, or the focused one (GNOME: the primary one) when there are several.
     pub output: Option<String>,
     /// Name shown in the Screen Sharing window title. Default: the host name.
     pub name: Option<String>,
@@ -29,8 +31,8 @@ pub struct Settings {
     pub keyboard: Keyboard,
 }
 
-/// The Linux keymap used for injected keys. The Mac sends key positions, so this should
-/// name the same layout the Mac uses.
+/// The Linux keymap used for injected keys on Hyprland. The Mac sends key positions, so this
+/// should name the same layout the Mac uses. GNOME and KDE use the desktop's own layout.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Keyboard {
@@ -50,6 +52,7 @@ impl Default for Keyboard {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            desktop: None,
             output: None,
             name: None,
             rfb_port: DEFAULT_RFB_PORT,

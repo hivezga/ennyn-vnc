@@ -27,7 +27,8 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential ca-certificates cmake curl git libgbm-dev openssh-client pkg-config
+            build-essential ca-certificates clang cmake curl git libclang-dev libgbm-dev \
+            libpipewire-0.3-dev openssh-client pkg-config
       - uses: actions/checkout@v7
       - name: Install Rust
         run: |

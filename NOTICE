@@ -11,3 +11,9 @@ src/encode.rs, src/rfb/,
 src/input/, src/clipboard/, src/capture/, src/display/,
 tests/fixtures/wayshare/. The launcher script in src/launcher.rs and the
 fixtures in tests/fixtures/macos-findings/ are Ennyn-vnc's own.
+
+protocols/fake-input.xml and protocols/zkde-screencast-unstable-v1.xml come
+from plasma-wayland-protocols (https://invent.kde.org/libraries/plasma-wayland-protocols),
+commit 81f22d75443d225e50d797f3888e2a6a3c308331, licensed under the GNU Lesser
+General Public License, version 2.1 or later, as stated in each file. They are
+used only to generate Wayland client bindings at build time.

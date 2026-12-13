@@ -11,7 +11,8 @@ cargo clippy --all-targets
 |---|---|
 | `replay_tests` | Every client message recorded from Screen Sharing 6.1 parses and decodes to what the probe logged. The idle prompt connection and empty port checks end without error. Two recorded DH sessions replayed through the session loop deliver exactly the logged keys and pointer events to the input layer. |
 | `tunnel_tests` | With the system `ssh` client: a login and a frame go through the listener; the exchange is `mlkem768x25519-sha256` with default client settings; classical exchanges, unknown keys, shell, commands, SFTP, other forward targets and remote forwards are refused. |
-| `ssh`, `passwd`, `config`, `launcher`, `backend` unit tests | Forward policy, key file parsing, password hashing and limits, settings, launcher generation (including shell-injection attempts), monitor choice, and that the `latam` keymap compiles. |
+| `ssh`, `passwd`, `config`, `launcher`, `backend` unit tests | Forward policy, key file parsing, password hashing and limits, settings, launcher generation (including shell-injection attempts), monitor choice, desktop names, the GNOME monitor layout and clipboard type list, the KDE desktop file, and that the `latam` keymap compiles. |
+| `input::desktop` | Key mapping for GNOME and KDE: Mac modifiers, key codes, dead keys, keysym fallback, auto-repeat and release pairing. |
 | wayshare's own tests | Carried over with the copied code. |
 
 Limits of the replay tests: the logs do not contain the Diffie-Hellman key material, so the
@@ -30,6 +31,34 @@ Driven by a script client on the same machine, through the SSH listener:
   `open` and `pgrep -q` were stubbed).
 
 Not run on the live desktop: key presses, clicks, scrolling, and pasting into the clipboard.
+
+## GNOME and KDE in virtual machines (2026-12-13)
+
+Ubuntu 26.04 cloud image in QEMU, one VM with `ubuntu-desktop-minimal` (GNOME Shell 50.1),
+one with `plasma-desktop` (Plasma 6.6.7), both on Wayland with automatic login. The server
+ran inside each VM; the client was `live_server` and `live_clipboard` in
+`src/replay_tests.rs` (ignored by default), which log in like the Mac, replay its recorded
+opening messages and then click, type and use the clipboard. Results were read from a
+terminal running `cat > file`, from `wl-paste`, from QEMU screenshots and from the server
+log.
+
+| Check | GNOME 50.1 | Plasma 6.6.7 |
+|---|---|---|
+| Desktop detected over SSH, without `XDG_CURRENT_DESKTOP` | yes | yes |
+| Frames (1280x800 BGRx over PipeWire) | yes | yes |
+| Click focuses the window under it | yes | yes |
+| Recorded Mac key events, desktop layout `latam` | `ñ ? ! @ á` right; `ü` typed as `ú` | same as GNOME |
+| Keysym typing of a character missing from the layout (`ñ` on `us`) | dropped by Mutter | typed |
+| Mac to Linux clipboard, data sent at once | pasted in a terminal | pasted in a terminal |
+| Mac to Linux clipboard, promised then sent on paste | pasted in Text Editor | not run (same code as Hyprland) |
+| Linux to Mac clipboard | copied in Text Editor, sent | `wl-copy`, sent |
+| Screen locks during a session | connection ends with the reason | picture goes black; typing the password unlocks |
+| Connecting while locked or idle-blanked | refused with the reason | (not run) |
+| KDE desktop file written and accepted by KWin | | yes |
+
+The `ü` case: the recording has the Mac send its dead-key placeholder and then `u` with
+the plain dead-acute key code, so replaying by key position gives `ú`. Hyprland types by
+key position too.
 
 ## Verified with a real Mac (2026-12-12, Screen Sharing 6.1, macOS 26.7.2)
 
@@ -53,6 +82,7 @@ Seen in the server log and confirmed by the person at the Mac:
 3. Whether Screen Sharing copes with the server ending its idle prompt connection after
    15 minutes.
 4. The generated launcher on macOS itself (the session above used a hand-typed `ssh -L`).
+5. Any session on GNOME or KDE from a real Mac.
 
 Still out of scope: SRP login (type 36), dynamic resolution, stream encryption, the media
 path.

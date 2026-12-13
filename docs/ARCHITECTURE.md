@@ -14,7 +14,7 @@ ssh ─────────────────────────�
                                           RFB listener  127.0.0.1:5900
                                               │
                               capture ◄───────┼───────► input, clipboard
-                              (Hyprland)                (Hyprland)
+                       (Hyprland, GNOME, KDE)       (Hyprland, GNOME, KDE)
 ```
 
 ## SSH listener (port 5922)
@@ -77,22 +77,78 @@ never advertised, so the client never sends them.
 | Clipboard uses messages 21 and 31. | Advertised whenever a clipboard backend is configured. |
 | Dead keys arrive as keysym 0 plus key code, then the composed character plus the base key code; key-up keysyms can differ from key-down. | wayshare already replays by Mac key code when one is present, which handles both. It follows that the Linux layout must match the Mac's; it is set in the config because the client does not send message 26 unprompted. |
 | Not in the findings; found in the first live session: when told the Linux clipboard changed, the client asks for it with message 11 flagged 1, and discards a reply that carries data. | A request flagged 1 gets the offered types only (message 31 flagged 1, empty data). The client asks again with flags 0 when something on the Mac pastes, and gets the data then. wayshare sends the data at once. |
-| Not in the findings: Screen Sharing hides the Mac's cursor over the picture, and Hyprland does not paint its own into captures. | The server sends a cursor image. |
+| Not in the findings: Screen Sharing hides the Mac's cursor over the picture, and the capture leaves the desktop's cursor out. | The server sends a cursor image. |
 | ClientInit flags `0xc1`; encodings 1011, 1002, 1107, 1109; message 10. | Tolerated and ignored, as in wayshare. Covered by replay tests. |
 | A Bonjour `_rfb._tcp` record makes Finder connect straight to the advertised port. | No Bonjour advertisement: the RFB port is loopback-only by design. |
 
-## Backends (Hyprland)
+## Backends
 
-All three use Wayland protocols directly; no portal or PipeWire is involved.
+`src/backend/mod.rs` picks the desktop (the `desktop` setting, else `XDG_CURRENT_DESKTOP`,
+else whichever compositor answers: a Hyprland socket, Mutter's or KWin's D-Bus name) and
+the monitor (the configured one, else the only one, else the focused one; GNOME has no
+focus per monitor, so its primary monitor stands in). Each desktop is reached the way its
+own remote-desktop tool reaches it, so no portal dialog is involved.
 
+The capture leaves the desktop's cursor out and Screen Sharing hides the Mac's own cursor
+over the picture, so on every desktop the server sends the cursor theme's arrow as a cursor
+image (`src/cursor.rs`) and the viewer draws it at the pointer.
+
+### Hyprland (`backend/hyprland.rs`)
+
+All three use Wayland protocols directly.
+
+- Monitors: Hyprland's request socket.
 - Capture: `ext-image-copy-capture-v1`, falling back to `wlr-screencopy`, read back to CPU
   memory (through `wl_shm` when the GPU buffer cannot be mapped, as on the development
-  machine). One output is shared: the configured one, else the only one, else the focused
-  one when the server starts. Hyprland does not paint its cursor into the capture and Screen Sharing
-  hides the Mac's own cursor over the picture, so the server sends the cursor theme's
-  arrow as a cursor image (`src/cursor.rs`) and the viewer draws it at the pointer.
-- Input: `zwp_virtual_keyboard_v1` and `zwlr_virtual_pointer_v1`.
+  machine).
+- Input: `zwp_virtual_keyboard_v1` and `zwlr_virtual_pointer_v1`, with a keymap built from
+  `[keyboard]` in the config and uploaded by the server.
 - Clipboard: `ext_data_control_v1`.
+
+### GNOME (`backend/gnome.rs`)
+
+Mutter's private D-Bus services, the ones gnome-remote-desktop uses. Mutter checks no
+caller, so they need no setup.
+
+- Monitors: `org.gnome.Mutter.DisplayConfig.GetCurrentState`.
+- Capture: per logged-in viewer, an `org.gnome.Mutter.RemoteDesktop` session with a linked
+  `org.gnome.Mutter.ScreenCast` stream of the monitor (cursor hidden). Frames arrive over
+  PipeWire (`backend/pipewire.rs`) in shared memory, BGRx.
+- Input: `Notify*` calls on that session. Stream coordinates equal framebuffer pixels.
+- Clipboard: the session's `EnableClipboard`, `SetSelection`, `SelectionRead`,
+  `SelectionWrite`. It follows the newest session; Mutter has no clipboard access outside
+  one. GNOME 50 sends the MIME list in `SelectionOwnerChanged` as `(as)`, not `as`.
+- All D-Bus work runs on one thread with its own Tokio runtime (zbus); callers send it
+  commands.
+- GNOME Shell inhibits remote access whenever the shield is up (locked or idle-blanked):
+  Mutter closes every session and refuses new ones. The server ends the viewer's connection
+  with that reason rather than showing a frozen picture.
+
+### KDE Plasma (`backend/kde.rs`)
+
+KWin's own Wayland protocols, the ones krfb uses.
+
+- Monitors: `wl_output` and `xdg-output`; KWin's `activeOutputName` (D-Bus) stands in for
+  the focused monitor.
+- Capture: `zkde_screencast_unstable_v1` `stream_output` (cursor hidden), then PipeWire as
+  on GNOME.
+- Input: `org_kde_kwin_fake_input`. Pointer positions are mapped into KWin's logical
+  coordinates through the monitor's position and scale.
+- Clipboard: `ext_data_control_v1`, the same code as on Hyprland.
+- KWin offers the screencast and fake-input protocols only to programs whose desktop file
+  lists them in `X-KDE-Wayland-Interfaces`, matched by executable path (Plasma 6.6; KWin's
+  development branch drops the check for unsandboxed programs). `serve` writes
+  `~/.local/share/applications/ennyn-vnc.desktop` and rebuilds the KService cache. The
+  protocol XML files in `protocols/` come from plasma-wayland-protocols (LGPL-2.1-or-later)
+  and are only used to generate the client bindings.
+
+### Keyboard on GNOME and KDE (`input/desktop.rs`)
+
+Neither desktop lets a client upload a keymap, so the server does not build one. Mac
+modifiers and keys sent with a Mac key code become evdev codes, read through the desktop's
+own layout; any other character is sent as a keysym and the compositor finds the key and
+Shift or AltGr level. Screen Sharing sends key codes for typed text, so the desktop's
+layout must match the Mac's, as `[keyboard]` must on Hyprland.
 
 ## New code
 
@@ -102,7 +158,9 @@ All three use Wayland protocols directly; no portal or PipeWire is involved.
 | `src/ssh.rs` | the SSH listener and its forward policy |
 | `src/passwd.rs` | the Argon2id password file |
 | `src/config.rs` | `config.toml` and file locations |
-| `src/backend.rs` | monitor choice (Hyprland's request socket) and backend factories |
+| `src/backend/` | desktop detection, monitor choice, and the Hyprland, GNOME and KDE backends |
+| `src/backend/pipewire.rs` | frames from a PipeWire screen-cast stream |
+| `src/input/desktop.rs` | key and pointer mapping for desktops that inject input themselves |
 | `src/launcher.rs` | the Mac `.command` script |
 
 ## Tests

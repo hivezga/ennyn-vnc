@@ -14,6 +14,7 @@ Each milestone lists how it is checked. "Mac check" items are tracked in
 | 7 | Mac launcher | Done | generation tests; tunnel part run with stubs; Mac check pending |
 | 8 | Packaging: user unit, install notes | Unit file in `contrib/`, not installed by any command | |
 | 9 | CI and releases | Done | CI (fmt, clippy, tests in an Ubuntu 26.04 container) is green on GitHub; tag `v0.1.0` published x86_64 and aarch64 archives, and the x86_64 one was downloaded, checksum-verified and run |
+| 10 | GNOME and KDE Plasma backends | Done; Mac check pending | unit tests; `live_server` and `live_clipboard` in Ubuntu 26.04 VMs (GNOME 50.1, Plasma 6.6.7) |
 
 ## Next
 
@@ -22,8 +23,9 @@ Each milestone lists how it is checked. "Mac check" items are tracked in
 3. `ennyn-vnc setup`: one command for password, key, firewall hint, unit and launcher.
 4. Remove the dormant media and display-configuration code from `rfb/session.rs`.
 5. Decide on SRP (type 36) once it can be tested against the real client.
-6. Other compositors: the capture and input protocols are wlroots-style; Sway and niri
-   are plausible, GNOME and KDE would need a portal backend.
+6. Other compositors: Sway and niri speak the same wlroots-style protocols as the Hyprland
+   backend and need only a way to list monitors.
+7. Run a GNOME and a KDE session from a real Mac.
 
 ## Decisions taken
 
@@ -33,3 +35,6 @@ Each milestone lists how it is checked. "Mac check" items are tracked in
 - No Bonjour advertisement.
 - A separate `authorized_keys` under `~/.config/ennyn-vnc`.
 - Apache-2.0.
+- GNOME and KDE through their own remote-desktop interfaces (Mutter's D-Bus services, KWin's
+  screencast and fake-input), not the xdg-desktop-portal: no permission dialog, at the cost
+  of private interfaces.

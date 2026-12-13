@@ -1,5 +1,6 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// - `modifier_evdev` is a public function, shared with the GNOME and KDE input.
 
 //! Keyboard state machine: turns client key events into evdev key presses, xkb modifier masks
 //! and keymap uploads. Backend-independent so the mapping is testable off Linux.
@@ -272,28 +273,7 @@ impl KeyboardEngine {
     }
 
     fn modifier_code(&self, m: Modifier) -> u32 {
-        let target = match m.key {
-            ModKey::Shift => {
-                return if m.right {
-                    KEY_RIGHTSHIFT
-                } else {
-                    KEY_LEFTSHIFT
-                };
-            }
-            ModKey::CapsLock => return KEY_CAPSLOCK,
-            ModKey::Control => ModTarget::Ctrl,
-            ModKey::Command => self.cfg.command,
-            ModKey::Option => self.cfg.option,
-        };
-        match (target, m.right) {
-            (ModTarget::Ctrl, false) => KEY_LEFTCTRL,
-            (ModTarget::Ctrl, true) => KEY_RIGHTCTRL,
-            (ModTarget::Super, false) => KEY_LEFTMETA,
-            (ModTarget::Super, true) => KEY_RIGHTMETA,
-            (ModTarget::Alt, false) => KEY_LEFTALT,
-            (ModTarget::Alt, true) => KEY_RIGHTALT,
-            (ModTarget::AltGr, _) => KEY_RIGHTALT,
-        }
+        modifier_evdev(&self.cfg, m)
     }
 
     fn mod_mask(&self, code: u32) -> u32 {
@@ -325,6 +305,32 @@ impl KeyboardEngine {
             depressed: self.depressed(),
             locked: self.locked,
         }
+    }
+}
+
+/// The evdev key a Mac modifier presses under `cfg`'s Command and Option mapping.
+pub fn modifier_evdev(cfg: &KeyboardConfig, m: Modifier) -> u32 {
+    let target = match m.key {
+        ModKey::Shift => {
+            return if m.right {
+                KEY_RIGHTSHIFT
+            } else {
+                KEY_LEFTSHIFT
+            };
+        }
+        ModKey::CapsLock => return KEY_CAPSLOCK,
+        ModKey::Control => ModTarget::Ctrl,
+        ModKey::Command => cfg.command,
+        ModKey::Option => cfg.option,
+    };
+    match (target, m.right) {
+        (ModTarget::Ctrl, false) => KEY_LEFTCTRL,
+        (ModTarget::Ctrl, true) => KEY_RIGHTCTRL,
+        (ModTarget::Super, false) => KEY_LEFTMETA,
+        (ModTarget::Super, true) => KEY_RIGHTMETA,
+        (ModTarget::Alt, false) => KEY_LEFTALT,
+        (ModTarget::Alt, true) => KEY_RIGHTALT,
+        (ModTarget::AltGr, _) => KEY_RIGHTALT,
     }
 }
 

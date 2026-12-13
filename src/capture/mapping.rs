@@ -1,5 +1,6 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// - `ReadGuard::borrowed` is crate-visible, for the PipeWire frame source.
 
 use std::os::fd::{AsRawFd, OwnedFd};
 
@@ -80,7 +81,7 @@ impl<'a> ReadGuard<'a> {
         Ok(Self { bytes, fd, stride })
     }
 
-    pub(super) fn borrowed(bytes: &'a [u8], stride: usize) -> Self {
+    pub(crate) fn borrowed(bytes: &'a [u8], stride: usize) -> Self {
         Self {
             bytes,
             fd: None,

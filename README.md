@@ -12,23 +12,37 @@ Ennyn-vnc is one server with two parts:
 The Mac reaches the desktop through `ssh -L`. A generated double-click script does that and
 opens Screen Sharing.
 
-**Status: early.** The server, tunnel, screen capture and pointer have been run on Hyprland
-0.57. A first session from a real Mac worked: login, picture, pointer and clipboard in both
-directions. [docs/TESTING.md](docs/TESTING.md) lists what is and is not verified.
+**Status: early.** A session from a real Mac has worked on Hyprland 0.57: login, picture,
+pointer, typing and clipboard in both directions. GNOME 50 and KDE Plasma 6.6 (Ubuntu 26.04)
+have been tested with a scripted client but not yet with a Mac.
+[docs/TESTING.md](docs/TESTING.md) lists what is and is not verified.
 
 ## Requirements
 
-- Linux with Hyprland 0.56 or newer (other compositors are untested).
+- A Wayland session of one of these desktops:
+  - Hyprland 0.56 or newer;
+  - GNOME (tested with GNOME 50);
+  - KDE Plasma 6 (tested with Plasma 6.6).
+- PipeWire for GNOME and KDE (they deliver the screen through it).
 - Rust 1.89 or newer to build.
 - A Mac with macOS 26 and an SSH key. Tested client: Screen Sharing 6.1 on macOS 26.7.2.
+
+Ennyn-vnc talks to each desktop the way that desktop's own remote-desktop tool does, so no
+portal dialog asks for permission:
+
+- On GNOME, it uses Mutter's remote-desktop and screen-cast services (as gnome-remote-desktop
+  does).
+- On KDE, it uses KWin's screencast and fake-input protocols (as krfb does). KWin offers them
+  only to programs listed in a desktop file, so `serve` writes
+  `~/.local/share/applications/ennyn-vnc.desktop` naming its own path.
 
 ## Set up the Linux machine
 
 Get the binary: download the archive for your CPU from the
 [releases page](https://github.com/hivezga/ennyn-vnc/releases) and copy `ennyn-vnc` to
 `~/.local/bin`, or build it from a checkout with `cargo install --path . --root ~/.local`
-(needs the `libgbm` development package). The service file in `contrib/` expects it there.
-Then:
+(needs the `libgbm` and `libpipewire-0.3` development packages and clang). The service
+file in `contrib/` expects it there. Then:
 
 ```sh
 ennyn-vnc passwd                # the name and password Screen Sharing will ask for
@@ -44,8 +58,14 @@ Open the SSH port in your firewall, for example `sudo ufw allow 5922/tcp`, then 
 ennyn-vnc serve
 ```
 
-`ennyn-vnc check` prints what `serve` will use. To start the server with your session, see
-`contrib/ennyn-vnc.service`.
+`ennyn-vnc check` prints what `serve` will use: the desktop it found, the monitors and the
+one it will share. To start the server with your session, see `contrib/ennyn-vnc.service`.
+
+On GNOME, to connect to an unattended machine, set Screen Blank to Never (Settings, Power)
+and turn off Automatic Screen Lock (Settings, Privacy & Security, Screen Lock). Whenever
+GNOME blanks or locks the screen it stops all screen sharing, and it refuses new sessions
+until someone wakes or unlocks it at the machine. KDE keeps the session going at the lock
+screen but shows it black; typing the password and Return unlocks it from the Mac.
 
 ## Connect from the Mac
 
@@ -79,21 +99,24 @@ The user name before `@` is ignored; the key is what counts.
 `~/.config/ennyn-vnc/config.toml`. Every key is optional.
 
 ```toml
+desktop = "gnome"          # hyprland, gnome or kde; default: detected
 output = "DP-3"            # monitor to share; default: the only one, or the focused one
+                           # (GNOME: the primary one). `ennyn-vnc check` lists the names
 name = "desk"              # shown in the Screen Sharing title; default: host name
 rfb_port = 5900            # loopback port of the RFB server
 ssh_listen = "[::]:5922"   # SSH listener address (this default takes IPv4 and IPv6)
 input = true               # let the viewer type and click
 clipboard = true           # share the clipboard
 
-[keyboard]
+[keyboard]                 # Hyprland only
 layout = "us"              # must be the Mac's keyboard layout, as an XKB name
 variant = ""
 ```
 
-The Mac sends key positions, not characters, so `layout` has to name the Mac's layout
-(`latam`, `es`, `de`, ...) for accents and symbols to come out right. On the remote
-desktop, ⌘ acts as Super and ⌥ as Alt.
+The Mac sends key positions, not characters, so the Linux layout has to match the Mac's
+(`latam`, `es`, `de`, ...) for accents and symbols to come out right. On Hyprland that is
+`layout` above. GNOME and KDE use the desktop's own layout and ignore `[keyboard]`: set the
+desktop's layout to the Mac's. On the remote desktop, ⌘ acts as Super and ⌥ as Alt.
 
 Other files in the same directory: `passwd` (name and Argon2id hash), `authorized_keys`,
 `ssh_host_ed25519_key`. `passwd` and `authorized_keys` are re-read at each login, so
@@ -123,6 +146,7 @@ Set `ENNYN_LOG=debug` for detailed logs.
 - The pointer is always the cursor theme's arrow; it does not change shape over text or
   links.
 - No sound, and no "high performance" mode.
+- GNOME and KDE show their usual "screen is being shared" indicator during a session.
 - The first, idle connection Screen Sharing makes while its password prompt is open is
   dropped after 15 minutes.
 

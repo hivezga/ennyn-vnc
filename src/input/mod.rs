@@ -1,8 +1,10 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// - Adds `desktop`, input through GNOME and KDE.
 
 //! Input injection: client key/pointer/scroll messages -> virtual keyboard and pointer.
 
+pub mod desktop;
 pub mod evdev;
 pub mod keyboard;
 pub mod keysym;

@@ -1,5 +1,6 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// - `read_fd`, `write_async` and `pipe` are crate-visible, for the GNOME clipboard.
 
 //! ext-data-control-v1 backend. Runs its own Wayland connection on a thread.
 
@@ -287,7 +288,7 @@ impl State {
     }
 }
 
-fn pipe() -> Result<(OwnedFd, OwnedFd)> {
+pub(crate) fn pipe() -> Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0; 2];
     // SAFETY: `fds` has room for the two descriptors pipe2 writes.
     if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
@@ -308,7 +309,7 @@ fn set_nonblocking(f: &impl AsRawFd) -> Result<()> {
     Ok(())
 }
 
-fn read_fd(fd: OwnedFd, cap: usize) -> Result<Vec<u8>> {
+pub(crate) fn read_fd(fd: OwnedFd, cap: usize) -> Result<Vec<u8>> {
     let mut f = std::fs::File::from(fd);
     set_nonblocking(&f)?;
     let deadline = Instant::now() + READ_TIMEOUT;
@@ -341,7 +342,7 @@ fn read_fd(fd: OwnedFd, cap: usize) -> Result<Vec<u8>> {
     }
 }
 
-fn write_async(fd: OwnedFd, data: Vec<u8>) {
+pub(crate) fn write_async(fd: OwnedFd, data: Vec<u8>) {
     std::thread::spawn(move || {
         if let Err(e) = std::fs::File::from(fd).write_all(&data) {
             debug!("clipboard paste write ended early: {e}");

@@ -1,5 +1,6 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// - `FrameSource::ended`, so a session can end when the desktop stops the stream.
 
 use std::sync::Arc;
 
@@ -22,6 +23,11 @@ pub trait FrameSource: Send {
     fn damage(&self) -> Vec<(u16, u16, u16, u16)> {
         let (w, h) = self.size();
         vec![(0, 0, w, h)]
+    }
+    /// Set once the source can never produce another frame, with the reason; the session
+    /// then ends instead of showing a frozen picture.
+    fn ended(&self) -> Option<String> {
+        None
     }
 }
 

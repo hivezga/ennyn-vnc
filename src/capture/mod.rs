@@ -8,7 +8,7 @@
 //! linux_dmabuf). Frames are delivered only when the output changed; damage is reported per frame.
 
 mod alloc;
-mod cpu_source;
+pub(crate) mod cpu_source;
 mod mapping;
 
 use std::collections::HashMap;

@@ -1,5 +1,6 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// Ennyn-vnc: the session ends when the frame source reports `ended`.
 // Ennyn-vnc: a clipboard request flagged 1 is answered with the offered types only; the
 // data follows when the viewer asks with flags 0 (found with Screen Sharing 6.1).
 // Ennyn-vnc: the frame source is created after login, not at connect, and the handshake
@@ -478,6 +479,9 @@ impl Session {
         self.log_input_stats();
         self.check_media().await?;
         let changed = !self.media_active && blocking(|| self.source.advance());
+        if let Some(why) = self.source.ended() {
+            anyhow::bail!("{why}");
+        }
         self.sync_size().await?;
         self.sync_cursor(cursor).await?;
         self.sync_device_info().await?;

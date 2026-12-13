@@ -1,5 +1,6 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// - `copy_frame` is crate-visible, for the PipeWire frame source.
 
 //! CPU frames for Standard (non-HP) mode. Uses system memory for linear offers and GBM
 //! for tiled offers. Converts to `source::Frame` pixels while finding changed rows.
@@ -129,7 +130,7 @@ fn open(output: Option<&str>) -> Result<Capturer> {
     )
 }
 
-fn copy_frame(
+pub(crate) fn copy_frame(
     frame: &mut Frame,
     dirty: &mut Vec<Rect>,
     guard: &super::ReadGuard<'_>,
