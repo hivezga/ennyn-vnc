@@ -15,7 +15,7 @@ Each milestone lists how it is checked. "Mac check" items are tracked in
 | 8 | Packaging: user unit, install notes | Unit file in `contrib/`, not installed by any command | |
 | 9 | CI and releases | Done | CI (fmt, clippy, tests in an Ubuntu 26.04 container) is green on GitHub; tag `v0.1.0` published x86_64 and aarch64 archives, and the x86_64 one was downloaded, checksum-verified and run |
 | 10 | GNOME and KDE Plasma backends | Done; Mac check pending | unit tests; `live_server` and `live_clipboard` in Ubuntu 26.04 VMs (GNOME 50.1, Plasma 6.6.7) |
-| 11 | Direct connections on a LAN or VPN (`rfb_listen`), listed in Finder with Bonjour | Done; Mac check pending | unit tests; `live_server` against a LAN address; record seen with `avahi-browse` |
+| 11 | Direct connections on a LAN or VPN (`rfb_listen`), listed in Finder with Bonjour | Done | unit tests; `live_server` against a LAN address; record seen with `avahi-browse`; Mac session by IP, by `.local` name and from Finder |
 
 ## Next
 
@@ -27,7 +27,6 @@ Each milestone lists how it is checked. "Mac check" items are tracked in
 6. Other compositors: Sway and niri speak the same wlroots-style protocols as the Hyprland
    backend and need only a way to list monitors.
 7. Run a GNOME and a KDE session from a real Mac.
-8. From a Mac: open the Finder entry and connect directly over the LAN.
 
 ## Decisions taken
 

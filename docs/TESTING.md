@@ -85,6 +85,19 @@ Seen in the server log and confirmed by the person at the Mac:
 - Typing, right-click and scrolling: reported as working as expected, with the Latin
   American layout on both sides. This was a general report, not a key-by-key check.
 
+## Direct connection from a real Mac (2026-12-14, v0.3.0, Screen Sharing 6.1, macOS 26.7.2)
+
+`rfb_listen = ["[::]:5900"]` on this Hyprland machine, with ufw allowing 5900/tcp and
+5353/udp from the LAN only. The person at the Mac connected without SSH, wrote to this
+project's chat through the session, and confirmed each of:
+
+- `vnc://192.168.50.11` in Screen Sharing;
+- `vnc://cachyos-x8664.local`;
+- Finder > Network > cachyos-x8664 > Share Screen... (the Bonjour record).
+
+The server log showed the Mac's LAN address on port 5900 and the usual short connections
+around the password prompt.
+
 ## Not yet verified with a real Mac
 
 1. A key-by-key pass: á and ü through the dead key, Caps Lock, ⌘ and ⌥ shortcuts.
@@ -93,7 +106,6 @@ Seen in the server log and confirmed by the person at the Mac:
    15 minutes.
 4. The generated launcher on macOS itself (the session above used a hand-typed `ssh -L`).
 5. Any session on GNOME or KDE from a real Mac.
-6. A direct connection (`rfb_listen`), and the Finder entry's Share Screen button.
 
 Still out of scope: SRP login (type 36), dynamic resolution, stream encryption, the media
 path.
