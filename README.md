@@ -5,12 +5,18 @@ installed on the Mac.
 
 Ennyn-vnc is one server with two parts:
 
-- an RFB server speaking Apple's dialect of the protocol, bound to loopback only;
+- an RFB server speaking Apple's dialect of the protocol, bound to loopback by default;
 - its own SSH listener on port 5922 that allows a forward to that RFB server and nothing
   else, so openssh-server is not needed.
 
-The Mac reaches the desktop through `ssh -L`. A generated double-click script does that and
-opens Screen Sharing.
+There are two ways in:
+
+- **Through SSH** (default): the Mac reaches the desktop through `ssh -L`. A generated
+  double-click script does that and opens Screen Sharing. Safe on any network.
+- **Directly** on a LAN or VPN: with `rfb_listen` set, the machine shows up in Finder's
+  Network list with a Share Screen button (or the Mac user types `vnc://desk.local` in
+  Screen Sharing) and only the name and password are asked for. Only the password is protected on the wire, so use this on a network
+  you trust or over a VPN such as WireGuard or Tailscale.
 
 **Status: early.** A session from a real Mac has worked on Hyprland 0.57: login, picture,
 pointer, typing and clipboard in both directions. GNOME 50 and KDE Plasma 6.6 (Ubuntu 26.04)
@@ -25,7 +31,7 @@ have been tested with a scripted client but not yet with a Mac.
   - KDE Plasma 6 (tested with Plasma 6.6).
 - PipeWire for GNOME and KDE (they deliver the screen through it).
 - Rust 1.89 or newer to build.
-- A Mac with macOS 26 and an SSH key. Tested client: Screen Sharing 6.1 on macOS 26.7.2.
+- A Mac with macOS 26 (and an SSH key for the SSH way in). Tested client: Screen Sharing 6.1 on macOS 26.7.2.
 
 Ennyn-vnc talks to each desktop the way that desktop's own remote-desktop tool does, so no
 portal dialog asks for permission:
@@ -48,11 +54,12 @@ file in `contrib/` expects it there. Then:
 ennyn-vnc passwd                # the name and password Screen Sharing will ask for
 ```
 
-Add the Mac's SSH public key (the line from `~/.ssh/id_ed25519.pub` on the Mac, or
+For the SSH way in, add the Mac's SSH public key (the line from `~/.ssh/id_ed25519.pub` on the Mac, or
 whichever key you use) to `~/.config/ennyn-vnc/authorized_keys`, one key per line. Lines
 with options such as `command=` are ignored.
 
-Open the SSH port in your firewall, for example `sudo ufw allow 5922/tcp`, then run:
+Open the SSH port in your firewall, for example `sudo ufw allow 5922/tcp`. For the direct
+way in, see [Connect directly](#connect-directly-on-a-lan-or-vpn) instead. Then run:
 
 ```sh
 ennyn-vnc serve
@@ -67,7 +74,7 @@ GNOME blanks or locks the screen it stops all screen sharing, and it refuses new
 until someone wakes or unlocks it at the machine. KDE keeps the session going at the lock
 screen but shows it black; typing the password and Return unlocks it from the Mac.
 
-## Connect from the Mac
+## Connect from the Mac through SSH
 
 On the Linux machine, write the launcher, giving the address the Mac uses to reach it:
 
@@ -94,6 +101,42 @@ open vnc://localhost:5901
 
 The user name before `@` is ignored; the key is what counts.
 
+## Connect directly on a LAN or VPN
+
+Add the addresses the RFB server should also listen on to `config.toml`:
+
+```toml
+rfb_listen = ["[::]:5900"]          # every address of this machine, IPv4 and IPv6
+# rfb_listen = ["100.101.102.103:5900"]   # or only the VPN address, e.g. Tailscale's
+```
+
+Restart the server and allow the port only from the network you trust, for example
+`sudo ufw allow from 192.168.1.0/24 to any port 5900 proto tcp`, or
+`sudo ufw allow in on tailscale0 to any port 5900 proto tcp`. Never forward this port from
+your router to the internet.
+
+On the Mac, the machine appears in Finder under Network, named as in the Screen Sharing
+title (the `name` setting, else the host name). Select it and click Share Screen..., or open
+Screen Sharing and connect to `vnc://desk.local` (or the machine's IP or VPN name). Enter
+the name and password set with `ennyn-vnc passwd`. Nothing else is needed on the Mac: no
+key, no script.
+
+The Finder entry is a Bonjour record published through avahi-daemon, which Ubuntu, Fedora
+and most desktops run by default. It reaches Macs on the same local network only, not over
+most VPNs (there, type the address). If the firewall filters incoming UDP, allow mDNS:
+`sudo ufw allow 5353/udp`. When a name is already taken, Avahi picks "desk #2". Set
+`bonjour = false` to publish nothing.
+
+- The login protects the password. The picture, your keystrokes (including passwords you
+  type on the remote desktop) and the clipboard cross the network unencrypted. A VPN
+  encrypts them; a home LAN does not.
+- Use a long password: wrong guesses are slowed to about one a second in total, but that
+  is all that stands between the network and your desktop.
+- If an address is not on the machine yet (a VPN that comes up after login), `serve`
+  fails to start; the systemd unit retries every 5 seconds. Using `0.0.0.0` avoids this.
+- The SSH listener keeps running; with no `authorized_keys` it lets nobody in. Pass
+  `--no-ssh` to `serve` to turn it off.
+
 ## Settings
 
 `~/.config/ennyn-vnc/config.toml`. Every key is optional.
@@ -104,6 +147,8 @@ output = "DP-3"            # monitor to share; default: the only one, or the foc
                            # (GNOME: the primary one). `ennyn-vnc check` lists the names
 name = "desk"              # shown in the Screen Sharing title; default: host name
 rfb_port = 5900            # loopback port of the RFB server
+rfb_listen = []            # more RFB addresses for direct connections, LAN or VPN only
+bonjour = true             # list a direct address in Finder (needs rfb_listen and Avahi)
 ssh_listen = "[::]:5922"   # SSH listener address (this default takes IPv4 and IPv6)
 input = true               # let the viewer type and click
 clipboard = true           # share the clipboard
@@ -126,7 +171,9 @@ Set `ENNYN_LOG=debug` for detailed logs.
 
 ## Security
 
-- The RFB server listens on 127.0.0.1 only. There is no Bonjour advertisement.
+- The RFB server listens on 127.0.0.1 only, unless `rfb_listen` adds addresses. Only
+  those are advertised with Bonjour, and only to the local network; the SSH way in is
+  never advertised.
 - The SSH listener accepts public keys only, and a logged-in client can open a forward to
   the RFB port and nothing else: no shell, commands, SFTP, agent, or other forwards.
 - The only key exchange offered is `mlkem768x25519-sha256` (post-quantum hybrid). macOS's
@@ -134,9 +181,10 @@ Set `ENNYN_LOG=debug` for detailed logs.
   authentication is not post-quantum.
 - Screen Sharing rejects servers without a login, so there is a second prompt after SSH.
   That login (Apple's type 30) protects the password only with an unauthenticated
-  Diffie-Hellman exchange and AES-128-ECB; treat the SSH tunnel as the security boundary. Any local user on
-  the Linux machine can reach the RFB port and try passwords (one guess a second per
-  connection, two checks at a time).
+  Diffie-Hellman exchange and AES-128-ECB; treat the SSH tunnel or the VPN as the security boundary. After login
+  nothing is encrypted. Any local user on the Linux machine, and with `rfb_listen` anyone
+  who can reach that address, can try passwords: wrong ones are answered one at a time,
+  a second apart, across all connections.
 - Anyone who logs in controls your desktop session as you.
 
 ## Known limits

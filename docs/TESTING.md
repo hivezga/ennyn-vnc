@@ -13,6 +13,7 @@ cargo clippy --all-targets
 | `tunnel_tests` | With the system `ssh` client: a login and a frame go through the listener; the exchange is `mlkem768x25519-sha256` with default client settings; classical exchanges, unknown keys, shell, commands, SFTP, other forward targets and remote forwards are refused. |
 | `ssh`, `passwd`, `config`, `launcher`, `backend` unit tests | Forward policy, key file parsing, password hashing and limits, settings, launcher generation (including shell-injection attempts), monitor choice, desktop names, the GNOME monitor layout and clipboard type list, the KDE desktop file, and that the `latam` keymap compiles. |
 | `input::desktop` | Key mapping for GNOME and KDE: Mac modifiers, key codes, dead keys, keysym fallback, auto-repeat and release pairing. |
+| `rfb` listener and `bonjour` unit tests | The server answers on every `rfb_listen` address; a wildcard on the loopback port covers loopback; an address not on the machine is an error; wrong passwords from parallel connections are answered a second apart; which interfaces and port a Bonjour record goes to. |
 | wayshare's own tests | Carried over with the copied code. |
 
 Limits of the replay tests: the logs do not contain the Diffie-Hellman key material, so the
@@ -60,6 +61,15 @@ The `ü` case: the recording has the Mac send its dead-key placeholder and then 
 the plain dead-acute key code, so replaying by key position gives `ú`. Hyprland types by
 key position too.
 
+## Direct connections and Bonjour on this machine (2026-12-13)
+
+A test-pattern server with `rfb_listen` on 192.168.50.11:5991, then on `[::]:5991`:
+`live_server` logged in and received frames over the LAN address and over loopback; three
+wrong passwords sent at once were answered about 1.4 s apart; `avahi-browse` showed the
+`_rfb._tcp` record on the right port (only on `enp4s0` for the specific address), a name
+already published on this machine moved to "#2", and the record was gone after the server
+stopped.
+
 ## Verified with a real Mac (2026-12-12, Screen Sharing 6.1, macOS 26.7.2)
 
 Seen in the server log and confirmed by the person at the Mac:
@@ -83,6 +93,7 @@ Seen in the server log and confirmed by the person at the Mac:
    15 minutes.
 4. The generated launcher on macOS itself (the session above used a hand-typed `ssh -L`).
 5. Any session on GNOME or KDE from a real Mac.
+6. A direct connection (`rfb_listen`), and the Finder entry's Share Screen button.
 
 Still out of scope: SRP login (type 36), dynamic resolution, stream encryption, the media
 path.

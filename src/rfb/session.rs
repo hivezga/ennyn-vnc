@@ -1466,7 +1466,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-        let server = tokio::spawn(crate::rfb::serve_on(listener, Arc::new(cfg), async {
+        let server = tokio::spawn(crate::rfb::serve_on(vec![listener], Arc::new(cfg), async {
             let _ = stop_rx.await;
         }));
         let mut client = TcpStream::connect(addr).await.unwrap();

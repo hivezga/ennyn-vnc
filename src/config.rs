@@ -22,6 +22,12 @@ pub struct Settings {
     pub name: Option<String>,
     /// Loopback port of the RFB server.
     pub rfb_port: u16,
+    /// More addresses for the RFB server, so Screen Sharing can connect without the SSH
+    /// tunnel. Only the password is protected on these: use a LAN or VPN address.
+    pub rfb_listen: Vec<SocketAddr>,
+    /// Advertise the `rfb_listen` port with Bonjour (through Avahi), so the machine shows up
+    /// in Finder's Network list. Has no effect without a reachable `rfb_listen` address.
+    pub bonjour: bool,
     /// Address of the SSH listener. Default `[::]:5922`, which takes IPv4 and IPv6.
     pub ssh_listen: SocketAddr,
     /// Inject the viewer's keyboard and pointer.
@@ -56,6 +62,8 @@ impl Default for Settings {
             output: None,
             name: None,
             rfb_port: DEFAULT_RFB_PORT,
+            rfb_listen: Vec::new(),
+            bonjour: true,
             // `[::]` also accepts IPv4 on Linux unless net.ipv6.bindv6only is set.
             ssh_listen: SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, DEFAULT_SSH_PORT)),
             input: true,
@@ -152,13 +160,21 @@ mod tests {
     fn reads_every_key() {
         let s: Settings = toml::from_str(
             "output = \"DP-3\"\nname = \"desk\"\nrfb_port = 5999\nssh_listen = \"127.0.0.1:6022\"\n\
-             input = false\nclipboard = false\n[keyboard]\nlayout = \"latam\"\n",
+             rfb_listen = [\"0.0.0.0:5999\", \"[fd7a::1]:5901\"]\n\
+             bonjour = false\ninput = false\nclipboard = false\n[keyboard]\nlayout = \"latam\"\n",
         )
         .unwrap();
         assert_eq!(s.output.as_deref(), Some("DP-3"));
         assert_eq!(s.rfb_port, 5999);
+        assert_eq!(
+            s.rfb_listen,
+            [
+                "0.0.0.0:5999".parse().unwrap(),
+                "[fd7a::1]:5901".parse().unwrap()
+            ]
+        );
         assert_eq!(s.ssh_listen.port(), 6022);
-        assert!(!s.input && !s.clipboard);
+        assert!(!s.input && !s.clipboard && !s.bonjour);
         assert_eq!(s.keyboard.layout, "latam");
         assert_eq!(s.keyboard.variant, "");
     }

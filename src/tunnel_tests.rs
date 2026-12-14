@@ -58,7 +58,11 @@ async fn fixture(tag: &str) -> Fixture {
     let ssh_port = ssh_listener.local_addr().unwrap().port();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let cfg = Arc::new(rfb::Config::new("tunnel-test", 320, 200, auth));
-    tokio::spawn(rfb::serve_on(rfb_listener, cfg, std::future::pending()));
+    tokio::spawn(rfb::serve_on(
+        vec![rfb_listener],
+        cfg,
+        std::future::pending(),
+    ));
     let server = SshServer {
         listen: SocketAddr::from(([127, 0, 0, 1], ssh_port)),
         rfb_port,

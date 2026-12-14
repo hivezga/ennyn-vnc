@@ -1,6 +1,7 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
-// Ennyn-vnc: Config carries the shared pre-login connection limit.
+// Ennyn-vnc: Config carries the shared pre-login connection limit. The server accepts on
+// several listeners (loopback plus any `rfb_listen` addresses).
 
 pub mod clipboard;
 pub mod crypt;
@@ -17,7 +18,7 @@ pub mod srp;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use tokio::net::TcpListener;
 use tracing::{Instrument, info, info_span, warn};
 
@@ -132,6 +133,33 @@ impl Config {
     }
 }
 
+/// Binds the loopback address the SSH tunnel uses, plus `extra`. A wildcard or identical
+/// extra address on the loopback's port already covers loopback, so loopback is then not
+/// bound again (Linux refuses the second bind).
+pub async fn bind_listeners(
+    loopback: SocketAddr,
+    extra: &[SocketAddr],
+) -> Result<Vec<TcpListener>> {
+    let mut listeners = Vec::with_capacity(extra.len() + 1);
+    for &addr in extra {
+        let l = TcpListener::bind(addr).await.with_context(|| {
+            format!("binding the RFB server to {addr} (is that address on this machine, and the VPN up?)")
+        })?;
+        listeners.push(l);
+    }
+    let covered = extra.iter().any(|a| {
+        a.port() == loopback.port() && (a.ip().is_unspecified() || a.ip() == loopback.ip())
+    });
+    match TcpListener::bind(loopback).await {
+        Ok(l) => listeners.push(l),
+        Err(e) if covered && e.kind() == std::io::ErrorKind::AddrInUse => {}
+        Err(e) => {
+            return Err(e).with_context(|| format!("binding the RFB server to {loopback}"));
+        }
+    }
+    Ok(listeners)
+}
+
 /// Accepts viewers until `shutdown` resolves, then ends every session (running each
 /// session's teardown: input release, HP stop, output restore) before returning.
 pub async fn serve(
@@ -140,31 +168,49 @@ pub async fn serve(
     shutdown: impl std::future::Future<Output = ()>,
 ) -> Result<()> {
     let listener = TcpListener::bind(listen).await?;
-    info!(%listen, "listening");
-    serve_on(listener, cfg, shutdown).await
+    serve_on(vec![listener], cfg, shutdown).await
 }
 
 pub async fn serve_on(
-    listener: TcpListener,
+    listeners: Vec<TcpListener>,
     cfg: Arc<Config>,
     shutdown: impl std::future::Future<Output = ()>,
 ) -> Result<()> {
+    let (conn_tx, mut conns) = tokio::sync::mpsc::channel(8);
+    let mut acceptors = tokio::task::JoinSet::new();
+    for listener in listeners {
+        if let Ok(addr) = listener.local_addr() {
+            info!(listen = %addr, "listening");
+        }
+        let tx = conn_tx.clone();
+        acceptors.spawn(async move {
+            loop {
+                match listener.accept().await {
+                    Ok(c) => {
+                        if tx.send(c).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        warn!("accept failed: {e}");
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                }
+            }
+        });
+    }
+    drop(conn_tx);
     let mut sessions = tokio::task::JoinSet::new();
     let mut next_id: SessionId = 1;
     tokio::pin!(shutdown);
     loop {
-        let accepted = tokio::select! {
-            a = listener.accept() => a,
+        let (stream, peer) = tokio::select! {
+            c = conns.recv() => match c {
+                Some(c) => c,
+                None => break,
+            },
             _ = &mut shutdown => break,
             Some(_) = sessions.join_next(), if !sessions.is_empty() => continue,
-        };
-        let (stream, peer) = match accepted {
-            Ok(c) => c,
-            Err(e) => {
-                warn!("accept failed: {e}");
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                continue;
-            }
         };
         let id = next_id;
         next_id += 1;
@@ -181,6 +227,7 @@ pub async fn serve_on(
             .instrument(info_span!("conn", %peer, session = id)),
         );
     }
+    acceptors.abort_all();
     info!(sessions = sessions.len(), "shutting down");
     sessions.abort_all();
     while sessions.join_next().await.is_some() {}
@@ -205,6 +252,63 @@ mod tests {
         ) -> Result<Option<media::MediaAnswer>> {
             anyhow::bail!("stub")
         }
+    }
+
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    async fn greeting(addr: SocketAddr) -> Vec<u8> {
+        use tokio::io::AsyncReadExt;
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut v = vec![0; 12];
+        s.read_exact(&mut v).await.unwrap();
+        v
+    }
+
+    #[tokio::test]
+    async fn serves_on_every_listen_address() {
+        let port = free_port();
+        let lo: SocketAddr = ([127, 0, 0, 1], port).into();
+        let other: SocketAddr = ([127, 0, 0, 2], port).into();
+        let listeners = bind_listeners(lo, &[other]).await.unwrap();
+        assert_eq!(listeners.len(), 2);
+        let auth = AuthConfig {
+            dh: Some(Arc::new(crate::auth::StaticPassword::new("wes", "pw"))),
+            srp: None,
+        };
+        let cfg = Arc::new(Config::new("t", 10, 10, auth));
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(serve_on(listeners, cfg, async {
+            let _ = stopped.await;
+        }));
+        assert_eq!(greeting(lo).await, b"RFB 003.889\n");
+        assert_eq!(greeting(other).await, b"RFB 003.889\n");
+        stop.send(()).unwrap();
+        server.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn wildcard_on_the_same_port_covers_loopback() {
+        let port = free_port();
+        let lo: SocketAddr = ([127, 0, 0, 1], port).into();
+        let any: SocketAddr = ([0, 0, 0, 0], port).into();
+        assert_eq!(bind_listeners(lo, &[any]).await.unwrap().len(), 1);
+        assert_eq!(bind_listeners(lo, &[lo]).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_address_not_on_this_machine_is_an_error() {
+        let lo: SocketAddr = ([127, 0, 0, 1], free_port()).into();
+        // TEST-NET-1 is never assigned to a local interface.
+        let err = bind_listeners(lo, &[([192, 0, 2, 1], 5900).into()])
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("192.0.2.1:5900"), "{err:#}");
     }
 
     #[test]

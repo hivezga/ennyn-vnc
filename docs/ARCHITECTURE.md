@@ -34,8 +34,11 @@ Built on `russh`. It exists so the product does not need openssh-server.
 
 ## RFB listener (127.0.0.1:5900)
 
-Apple's RFB 3.889 dialect, from wayshare. It binds to loopback only; the SSH listener
-connects to it over loopback TCP. Loopback TCP rather than an in-process pipe is deliberate:
+Apple's RFB 3.889 dialect, from wayshare. It binds to loopback; the SSH listener
+connects to it over loopback TCP. `rfb_listen` adds more addresses for direct connections
+on a LAN or VPN; all listeners feed one accept loop, so the pre-login limits and the
+one-at-a-time password check (a wrong password holds the turn for a second) apply across
+them. Loopback TCP rather than an in-process pipe is deliberate:
 it is the arrangement the Mac tests used, and it lets openssh-server on port 22 serve as an
 alternative tunnel.
 
@@ -79,7 +82,7 @@ never advertised, so the client never sends them.
 | Not in the findings; found in the first live session: when told the Linux clipboard changed, the client asks for it with message 11 flagged 1, and discards a reply that carries data. | A request flagged 1 gets the offered types only (message 31 flagged 1, empty data). The client asks again with flags 0 when something on the Mac pastes, and gets the data then. wayshare sends the data at once. |
 | Not in the findings: Screen Sharing hides the Mac's cursor over the picture, and the capture leaves the desktop's cursor out. | The server sends a cursor image. |
 | ClientInit flags `0xc1`; encodings 1011, 1002, 1107, 1109; message 10. | Tolerated and ignored, as in wayshare. Covered by replay tests. |
-| A Bonjour `_rfb._tcp` record makes Finder connect straight to the advertised port. | No Bonjour advertisement: the RFB port is loopback-only by design. |
+| A Bonjour `_rfb._tcp` record makes Finder connect straight to the advertised port. | Only a direct `rfb_listen` port is advertised (`src/bonjour.rs`, through Avahi's D-Bus API, on the interfaces holding those addresses); the loopback port behind the SSH tunnel never is. |
 
 ## Backends
 
@@ -162,6 +165,7 @@ layout must match the Mac's, as `[keyboard]` must on Hyprland.
 | `src/backend/pipewire.rs` | frames from a PipeWire screen-cast stream |
 | `src/input/desktop.rs` | key and pointer mapping for desktops that inject input themselves |
 | `src/launcher.rs` | the Mac `.command` script |
+| `src/bonjour.rs` | the Bonjour record for a direct `rfb_listen` address, through Avahi |
 
 ## Tests
 

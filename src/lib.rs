@@ -1,8 +1,9 @@
 //! Ennyn-vnc: an Apple-dialect RFB server for the Mac's Screen Sharing app, reached through
-//! its own forwarding-only SSH listener.
+//! its own forwarding-only SSH listener, or directly on a LAN or VPN.
 
 pub mod auth;
 pub mod backend;
+pub mod bonjour;
 pub mod capture;
 pub mod clipboard;
 pub mod config;

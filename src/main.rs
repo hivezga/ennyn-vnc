@@ -10,9 +10,10 @@ use ennyn_vnc::config::{self, Settings};
 use ennyn_vnc::input::KeyboardConfig;
 use ennyn_vnc::passwd::PasswordFile;
 use ennyn_vnc::rfb::{self, AuthConfig};
-use ennyn_vnc::{backend, launcher, ssh};
+use ennyn_vnc::{backend, bonjour, launcher, ssh};
 
-/// Share this Wayland desktop with the Mac's Screen Sharing app through an SSH tunnel.
+/// Share this Wayland desktop with the Mac's Screen Sharing app, through an SSH tunnel or
+/// directly on a LAN or VPN.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -135,7 +136,7 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
         srp: None,
     };
     let name = settings.name.clone().unwrap_or_else(config::host_name);
-    let mut cfg = rfb::Config::new(name, 1920, 1080, auth);
+    let mut cfg = rfb::Config::new(name.clone(), 1920, 1080, auth);
     if !test_pattern {
         let desktop = backend::detect(settings.desktop)?;
         let monitors = backend::monitors(desktop)?;
@@ -168,6 +169,13 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
     }
 
     let rfb_addr = SocketAddr::from(([127, 0, 0, 1], settings.rfb_port));
+    for addr in &settings.rfb_listen {
+        warn!(
+            %addr,
+            "Screen Sharing can connect here without the SSH tunnel; only the password is \
+             protected, so keep this address on a LAN or VPN"
+        );
+    }
     let ssh_server = if no_ssh {
         None
     } else {
@@ -200,7 +208,15 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
                 info!("stopping");
                 let _ = stop_tx.send(true);
             });
-            let rfb_task = rfb::serve(rfb_addr, Arc::new(cfg), stopped(stop_rx.clone()));
+            let listeners = rfb::bind_listeners(rfb_addr, &settings.rfb_listen).await?;
+            if settings.bonjour
+                && let Some((port, targets)) =
+                    bonjour::plan(&settings.rfb_listen, bonjour::interface_of)
+            {
+                // Dropped with the runtime at exit; Avahi withdraws the record then.
+                tokio::spawn(bonjour::advertise(name, port, targets));
+            }
+            let rfb_task = rfb::serve_on(listeners, Arc::new(cfg), stopped(stop_rx.clone()));
             // try_join: if either listener fails (a port already taken, say), stop the
             // other too, so the failure is reported and a service manager can restart us.
             match ssh_server {
@@ -270,6 +286,21 @@ fn check(dir: &Path) -> Result<()> {
     }
     println!("SSH listener        {}", settings.ssh_listen);
     println!("RFB server          127.0.0.1:{}", settings.rfb_port);
+    for addr in &settings.rfb_listen {
+        println!("RFB server (direct) {addr}");
+    }
+    let bonjour_plan = bonjour::plan(&settings.rfb_listen, bonjour::interface_of);
+    match (settings.bonjour, bonjour_plan) {
+        (true, Some((port, _))) => println!(
+            "Bonjour             {} as {:?}, port {port}",
+            bonjour::SERVICE_TYPE,
+            settings.name.clone().unwrap_or_else(config::host_name)
+        ),
+        (true, None) => {
+            println!("Bonjour             (nothing to advertise: no reachable rfb_listen)")
+        }
+        (false, _) => println!("Bonjour             off"),
+    }
     println!(
         "keyboard layout     {} {}",
         settings.keyboard.layout, settings.keyboard.variant

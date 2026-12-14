@@ -6,8 +6,9 @@
 // credential prompt is up, and launcher port checks open more); the time limit starts at
 // the selection byte, not at connect. Pre-login connections are bounded: 10 s for the
 // version, 15 min for the selection, and at most MAX_PENDING at once (oldest closed first).
-// The DH password check runs off the async workers, a few at a time, with a delay after a
-// failure.
+// The DH password check runs off the async workers, one at a time across all connections,
+// and a wrong password holds that turn for FAIL_DELAY, so guessing stays near one a second
+// however many connections try (the server may face a LAN or VPN, not only loopback).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -80,17 +81,19 @@ pub const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 /// Connections that may wait for a security type at once. Screen Sharing needs one per
 /// login (the one behind its password prompt) plus the one that logs in.
 pub const MAX_PENDING: usize = 8;
-/// Password checks that may run at once. Each Argon2id check takes about 19 MiB.
-const MAX_VERIFYING: usize = 2;
-/// Wait after a wrong name or password before answering, to slow guessing.
+/// Wait after a wrong name or password before answering, to slow guessing. The check's turn
+/// is held meanwhile, so this limits guesses from all connections together.
 const FAIL_DELAY: Duration = Duration::from_secs(1);
-
-static VERIFYING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_VERIFYING);
 
 /// Connections that have not logged in yet. Past the limit the oldest is closed, so idle
 /// connections cannot pile up, while a client that is about to log in (the newest) is kept.
 #[derive(Clone)]
-pub struct PendingSlots(Arc<Mutex<Pending>>);
+pub struct PendingSlots {
+    pending: Arc<Mutex<Pending>>,
+    /// One password check at a time (each Argon2id check takes about 19 MiB); a wrong one
+    /// keeps the turn for FAIL_DELAY.
+    turn: Arc<tokio::sync::Mutex<()>>,
+}
 
 struct Pending {
     max: usize,
@@ -100,17 +103,20 @@ struct Pending {
 
 impl PendingSlots {
     pub fn new(max: usize) -> Self {
-        Self(Arc::new(Mutex::new(Pending {
-            max: max.max(1),
-            next: 0,
-            queue: VecDeque::new(),
-        })))
+        Self {
+            pending: Arc::new(Mutex::new(Pending {
+                max: max.max(1),
+                next: 0,
+                queue: VecDeque::new(),
+            })),
+            turn: Arc::default(),
+        }
     }
 
     /// Takes a slot; the receiver fires if the slot is taken back for a newer connection.
     fn enter(&self) -> (PendingGuard, tokio::sync::oneshot::Receiver<()>) {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let mut p = self.0.lock().unwrap();
+        let mut p = self.pending.lock().unwrap();
         while p.queue.len() >= p.max {
             if let Some((_, old)) = p.queue.pop_front() {
                 let _ = old.send(());
@@ -130,7 +136,7 @@ impl PendingSlots {
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.0.lock().unwrap().queue.len()
+        self.pending.lock().unwrap().queue.len()
     }
 }
 
@@ -147,7 +153,7 @@ struct PendingGuard {
 
 impl Drop for PendingGuard {
     fn drop(&mut self) {
-        let mut p = self.slots.0.lock().unwrap();
+        let mut p = self.slots.pending.lock().unwrap();
         p.queue.retain(|(id, _)| *id != self.id);
     }
 }
@@ -276,7 +282,7 @@ where
     let login = async {
         let result = match (selected, &auth.srp, &auth.dh) {
             (SECURITY_SRP, Some(rec), _) => srp_auth(stream, rec).await,
-            (30..=32, _, Some(dh)) => dh_auth(stream, dh.clone()).await,
+            (30..=32, _, Some(dh)) => dh_auth(stream, dh.clone(), &pending.turn).await,
             _ => {
                 fail(stream, "unsupported security type").await?;
                 bail!("client selected unsupported security type {selected}");
@@ -332,19 +338,28 @@ where
     Ok(client_flags)
 }
 
-/// Runs a password check on the blocking pool, at most `MAX_VERIFYING` at a time: a check
-/// may be slow on purpose (Argon2id) and must not hold up other sessions.
+/// Runs a password check on the blocking pool, one at a time: a check may be slow on purpose
+/// (Argon2id) and must not hold up other sessions. A wrong one keeps the turn for FAIL_DELAY.
 async fn verify_off_runtime(
+    turn: &tokio::sync::Mutex<()>,
     auth: Arc<dyn Authenticator>,
     username: &str,
     password: &[u8],
 ) -> Result<bool> {
-    let _permit = VERIFYING.acquire().await?;
+    let _turn = turn.lock().await;
     let (username, password) = (username.to_string(), password.to_vec());
-    Ok(tokio::task::spawn_blocking(move || auth.verify(&username, &password)).await?)
+    let ok = tokio::task::spawn_blocking(move || auth.verify(&username, &password)).await?;
+    if !ok {
+        tokio::time::sleep(FAIL_DELAY).await;
+    }
+    Ok(ok)
 }
 
-async fn dh_auth<S>(stream: &mut S, auth: Arc<dyn Authenticator>) -> Result<(String, [u8; 16])>
+async fn dh_auth<S>(
+    stream: &mut S,
+    auth: Arc<dyn Authenticator>,
+    turn: &tokio::sync::Mutex<()>,
+) -> Result<(String, [u8; 16])>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -378,8 +393,7 @@ where
             return Err(e.context("decrypting credentials"));
         }
     };
-    if !verify_off_runtime(auth, &creds.username, &creds.password).await? {
-        tokio::time::sleep(FAIL_DELAY).await;
+    if !verify_off_runtime(turn, auth, &creds.username, &creds.password).await? {
         fail(stream, "authentication failed").await?;
         bail!("authentication failed for user {:?}", creds.username);
     }
@@ -649,6 +663,30 @@ pub(crate) mod tests {
         assert_ne!(drive_client(&mut client, "wes", "wrong").await.unwrap(), 0);
         assert!(start.elapsed() >= FAIL_DELAY);
         assert!(srv.await.unwrap().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wrong_passwords_wait_their_turn_across_connections() {
+        let pending = PendingSlots::new(4);
+        let start = tokio::time::Instant::now();
+        let guesses: Vec<_> = (0..3)
+            .map(|_| {
+                let pending = pending.clone();
+                tokio::spawn(async move {
+                    let (mut client, mut server) = tokio::io::duplex(4096);
+                    let auth = dh_config();
+                    let srv = tokio::spawn(async move {
+                        authenticate_with(&mut server, &auth, &pending).await
+                    });
+                    assert_ne!(drive_client(&mut client, "wes", "wrong").await.unwrap(), 0);
+                    assert!(srv.await.unwrap().is_err());
+                })
+            })
+            .collect();
+        for g in guesses {
+            g.await.unwrap();
+        }
+        assert!(start.elapsed() >= FAIL_DELAY * 3);
     }
 
     fn both_config() -> AuthConfig {
