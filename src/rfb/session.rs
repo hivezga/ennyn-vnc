@@ -1373,7 +1373,15 @@ mod tests {
 
         client.write_all(&[21, 0, 0, 1, 0, 0, 0, 0]).await.unwrap();
         backend.copy(ClipContent::text("from linux"));
-        assert_eq!(read_msg(&mut client, 8).await, [20, 0, 0, 4, 0, 1, 0, 2]);
+        // If the copy lands before the session has read message 21, a plain ServerCutText
+        // (3) for the old-style clipboard goes out first; the update notice follows either way.
+        let mut msg = read_msg(&mut client, 8).await;
+        if msg[0] == 3 {
+            let len = u32::from_be_bytes(msg[4..8].try_into().unwrap()) as usize;
+            assert_eq!(read_msg(&mut client, len).await, b"from linux");
+            msg = read_msg(&mut client, 8).await;
+        }
+        assert_eq!(msg, [20, 0, 0, 4, 0, 1, 0, 2]);
 
         // As Screen Sharing 6.1 does: first the types (flags 1), answered without data...
         client.write_all(&[11, 1, 0, 0, 0, 0, 0, 76]).await.unwrap();
