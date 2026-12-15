@@ -10,14 +10,14 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
 use super::Config;
@@ -48,7 +48,10 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 type Rect = (u16, u16, u16, u16);
 type Inbound = mpsc::Sender<Result<ClientMessage>>;
-type StreamKeys = Arc<Mutex<Option<([u8; 16], [u8; 16])>>>;
+/// The client-to-server stream key and IV, set once the key update has gone out.
+type StreamKeys = watch::Sender<Option<([u8; 16], [u8; 16])>>;
+/// How long the reader waits for the session to make the stream keys after the switch.
+const KEYS_WAIT: Duration = Duration::from_secs(5);
 
 pub async fn run(mut stream: TcpStream, cfg: Arc<Config>, id: SessionId) -> Result<()> {
     stream.set_nodelay(true)?;
@@ -98,8 +101,8 @@ pub async fn run(mut stream: TcpStream, cfg: Arc<Config>, id: SessionId) -> Resu
     let member = cfg.viewers.join(id, peer, &hs.username);
     let (rd, wr) = stream.into_split();
     let (tx, mut rx) = mpsc::channel(256);
-    let keys: StreamKeys = Arc::default();
-    tokio::spawn(reader(rd, tx, keys.clone()));
+    let (keys, keys_rx) = watch::channel(None);
+    tokio::spawn(reader(rd, tx, keys_rx));
 
     if view_only {
         info!("view-only: the viewer's keys, pointer and clipboard are ignored");
@@ -959,13 +962,17 @@ impl Session {
         self.out.enc = Some(RecordWriter::new(&key, &iv));
         // Screen Sharing also re-keys its key and mouse event encryption with the stream key.
         self.auth_key = key;
-        *self.keys.lock().unwrap() = Some((key, iv));
+        self.keys.send_replace(Some((key, iv)));
         info!("stream encryption on (server to client)");
         Ok(())
     }
 }
 
-async fn reader(mut rd: OwnedReadHalf, tx: Inbound, keys: StreamKeys) {
+async fn reader(
+    mut rd: OwnedReadHalf,
+    tx: Inbound,
+    mut keys: watch::Receiver<Option<([u8; 16], [u8; 16])>>,
+) {
     loop {
         let msg = messages::read(&mut rd).await;
         log_inbound(&msg, false);
@@ -985,7 +992,10 @@ async fn reader(mut rd: OwnedReadHalf, tx: Inbound, keys: StreamKeys) {
             break;
         }
     }
-    let Some((key, iv)) = *keys.lock().unwrap() else {
+    // The key request (cmd 1) went to the session before this switch, but the session may
+    // not have answered it yet: a client can send both at once.
+    let ready = tokio::time::timeout(KEYS_WAIT, keys.wait_for(Option::is_some)).await;
+    let Some((key, iv)) = ready.ok().and_then(|r| r.ok()).and_then(|k| *k) else {
         let _ = tx
             .send(Err(anyhow!(
                 "client turned on stream decryption before {MSG_SET_ENCRYPTION} keys were sent"
@@ -1340,6 +1350,7 @@ mod tests {
     use crate::auth::StaticPassword;
     use crate::rfb::media::{MediaAnswer, MediaPorts, MediaStreamConfig};
     use crate::rfb::{AuthConfig, DisplayControl, handshake::tests::drive_client};
+    use std::sync::Mutex;
     use std::sync::Mutex as StdMutex;
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
@@ -1542,19 +1553,14 @@ mod tests {
         read_msg(&mut client, name_len).await;
 
         // Screen Sharing 6.1's order: request keys, SetEncodings in the clear, then switch.
-        client
-            .write_all(&[0x12, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1])
-            .await
-            .unwrap();
-        let mut encodings = vec![2, 0, 0, 2];
+        // All in one write, so the switch can reach the server before it has made the keys.
+        let mut burst = vec![0x12, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1];
+        burst.extend_from_slice(&[2, 0, 0, 2]);
         for e in [ENC_ZLIB, pseudo::ENC_DISPLAY_INFO2] {
-            encodings.extend_from_slice(&e.to_be_bytes());
+            burst.extend_from_slice(&e.to_be_bytes());
         }
-        client.write_all(&encodings).await.unwrap();
-        client
-            .write_all(&[0x12, 0, 0, 2, 0, 1, 0, 0])
-            .await
-            .unwrap();
+        burst.extend_from_slice(&[0x12, 0, 0, 2, 0, 1, 0, 0]);
+        client.write_all(&burst).await.unwrap();
 
         // The key update comes in the clear: version 1, then key and IV wrapped with the DH key.
         let update = read_msg(&mut client, 52).await;
