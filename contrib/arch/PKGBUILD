@@ -1,7 +1,7 @@
 # Arch Linux package for ennyn-vnc, built from the release's source tag.
 # makepkg -si in this directory builds and installs it.
 pkgname=ennyn-vnc
-pkgver=0.4.1
+pkgver=0.4.2
 pkgrel=1
 pkgdesc="Lets the Mac's built-in Screen Sharing app control a Wayland desktop"
 arch=('x86_64' 'aarch64')
