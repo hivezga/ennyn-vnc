@@ -52,6 +52,7 @@ jobs:
           name="ennyn-vnc-$GITHUB_REF_NAME-${{ matrix.arch }}-linux"
           mkdir "$name"
           cp target/release/ennyn-vnc target/release/ennyn-vnc-tray README.md LICENSE NOTICE "$name/"
+          cp contrib/install.sh "$name/"
           cp -r contrib docs "$name/"
           tar -czf "$name.tar.gz" "$name"
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"

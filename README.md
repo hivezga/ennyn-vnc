@@ -51,10 +51,12 @@ Install it, then run `ennyn-vnc setup` once as the user whose desktop is shared.
   [releases page](https://github.com/hivezga/ennyn-vnc/releases), then
   `sudo apt install ./ennyn-vnc_*.deb`.
 - **Arch:** `makepkg -si` in `contrib/arch`.
-- **Anything else:** download the archive for your CPU from the releases page and copy
-  `ennyn-vnc` and `ennyn-vnc-tray` to `~/.local/bin`, or build from a checkout with
+- **Anything else:** download the archive for your CPU from the releases page, unpack it
+  and run `sh install.sh` in it. It puts `ennyn-vnc` and `ennyn-vnc-tray` in `~/.local/bin`
+  and adds "Ennyn-vnc" to the app menu, without root. Or build from a checkout with
   `cargo install --path . --root ~/.local` (needs clang and the development packages for
-  libgbm, PipeWire, GTK 4 and libadwaita; `--no-default-features` leaves out the tray).
+  libgbm, PipeWire, GTK 4 and libadwaita; `--no-default-features` leaves out the tray);
+  `setup` then adds the app menu entry.
 
 ```sh
 ennyn-vnc setup

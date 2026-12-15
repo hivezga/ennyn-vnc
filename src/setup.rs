@@ -237,20 +237,28 @@ pub fn run(dir: &Path, opts: Options) -> Result<()> {
         if !running {
             systemctl(&["start", "ennyn-vnc"])?;
             println!("  ennyn-vnc is running and starts with each session");
-        } else if !(unit_changed || config_changed) {
-            println!("  ennyn-vnc is already running and starts with each session");
         } else {
-            let viewers = match crate::control::request(dir, &crate::control::Request::Status) {
-                Ok(crate::control::Reply::Status(s)) => s.viewers.len(),
-                _ => 0,
-            };
-            if viewers == 0 {
+            // The running server's version shows whether this program was upgraded under it.
+            let (version, viewers) =
+                match crate::control::request(dir, &crate::control::Request::Status) {
+                    Ok(crate::control::Reply::Status(s)) => (Some(s.version), s.viewers.len()),
+                    _ => (None, 0),
+                };
+            let this = env!("CARGO_PKG_VERSION");
+            let outdated = version.as_deref().is_some_and(|v| v != this);
+            if !(unit_changed || config_changed || outdated) {
+                println!("  ennyn-vnc is already running and starts with each session");
+            } else if viewers == 0 {
                 systemctl(&["restart", "ennyn-vnc"])?;
-                println!("  restarted ennyn-vnc with the new settings");
+                if outdated {
+                    println!("  restarted ennyn-vnc to run version {this}");
+                } else {
+                    println!("  restarted ennyn-vnc with the new settings");
+                }
             } else {
                 println!(
-                    "  {viewers} viewer(s) connected, so ennyn-vnc keeps its old settings for now;\n  \
-                     apply them later with: systemctl --user restart ennyn-vnc"
+                    "  {viewers} viewer(s) connected, so ennyn-vnc keeps running as it is for now;\n  \
+                     restart it later with: systemctl --user restart ennyn-vnc"
                 );
             }
         }
