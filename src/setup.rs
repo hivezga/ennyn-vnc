@@ -82,19 +82,35 @@ fn systemd_quote(s: &str) -> String {
             s.replace('\\', "\\\\")
                 .replace('"', "\\\"")
                 .replace('%', "%%")
+                .replace('$', "$$")
         )
     }
 }
 
 /// `Exec=` lines pointing at `tray`, so a copy outside PATH still starts.
 fn desktop_text(template: &str, tray: &Path) -> String {
-    let path = tray.display().to_string();
-    let exec = if path.contains(char::is_whitespace) {
-        format!("\"{path}\"")
-    } else {
-        path
-    };
+    let exec = desktop_exec_quote(&tray.display().to_string());
     template.replace("Exec=ennyn-vnc-tray", &format!("Exec={exec}"))
+}
+
+/// One `Exec=` argument as the Desktop Entry spec wants it: quoted when it holds a reserved
+/// character, `%` doubled (field codes), and backslashes doubled again for the string value.
+fn desktop_exec_quote(s: &str) -> String {
+    const RESERVED: &str = " \t\n\"'\\><~|&;$*?#()`";
+    let arg = if s.chars().any(|c| RESERVED.contains(c)) {
+        let mut q = String::from("\"");
+        for c in s.chars() {
+            if matches!(c, '"' | '`' | '$' | '\\') {
+                q.push('\\');
+            }
+            q.push(c);
+        }
+        q.push('"');
+        q
+    } else {
+        s.to_string()
+    };
+    arg.replace('%', "%%").replace('\\', "\\\\")
 }
 
 fn data_home() -> Result<PathBuf> {
@@ -377,5 +393,14 @@ mod tests {
         );
         let a = desktop_text(AUTOSTART, Path::new("/usr/bin/ennyn-vnc-tray"));
         assert!(a.contains("Exec=/usr/bin/ennyn-vnc-tray\n"), "{a}");
+        let odd = desktop_text(AUTOSTART, Path::new("/opt/my $apps/100%/ennyn-vnc-tray"));
+        assert!(
+            odd.contains(r#"Exec="/opt/my \\$apps/100%%/ennyn-vnc-tray""#),
+            "{odd}"
+        );
+        assert!(
+            unit_text(Path::new("/opt/$x/ennyn-vnc"))
+                .contains("ExecStart=\"/opt/$$x/ennyn-vnc\" serve")
+        );
     }
 }

@@ -440,6 +440,9 @@ fn build(
             a.0 = b.0.clone();
             a != b
         };
+        // Only a changed monitor is sent: switching restarts every viewer's capture and
+        // would undo a monitor picked with `ennyn-vnc output`.
+        let output_changed = new.output != old.output;
         let output = new.output.clone();
         drop(old);
         *original.borrow_mut() = new;
@@ -449,11 +452,13 @@ fn build(
         let (dir2, toast2) = (dir.clone(), toast.clone());
         off_ui(
             move || {
-                let _ = control::request_timeout(
-                    &dir2,
-                    &Request::SetOutput { name: output },
-                    std::time::Duration::from_secs(3),
-                );
+                if output_changed {
+                    let _ = control::request_timeout(
+                        &dir2,
+                        &Request::SetOutput { name: output },
+                        std::time::Duration::from_secs(3),
+                    );
+                }
                 crate::tray::fetch(&dir2).is_some()
             },
             move |running| {

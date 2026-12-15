@@ -246,7 +246,15 @@ impl Selection {
             .into_iter()
             .find(|m| m.name == name)
             .expect("picked from the list");
-        *self.wanted.lock().unwrap() = wanted;
+        {
+            let mut current = self.wanted.lock().unwrap();
+            // The same named monitor: running sessions keep their capture. `auto` again
+            // still moves them to the monitor focused now.
+            if wanted.is_some() && *current == wanted {
+                return Ok(m);
+            }
+            *current = wanted;
+        }
         self.generation.fetch_add(1, Ordering::SeqCst);
         info!(output = %m.name, "switching the shared monitor");
         Ok(m)

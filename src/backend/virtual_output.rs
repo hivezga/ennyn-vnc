@@ -74,6 +74,8 @@ impl VirtualOutput {
             .into_iter()
             .map(|m| m.name)
             .collect();
+        // Removes a created Hyprland output again on any failure until `create` succeeds.
+        let mut guard = None;
         let name = match desktop {
             Desktop::Hyprland => {
                 let name = format!(
@@ -82,16 +84,14 @@ impl VirtualOutput {
                     NEXT.fetch_add(1, Ordering::Relaxed)
                 );
                 run("hyprctl", &["output", "create", "headless", &name])?;
-                // Removed again on any failure below.
-                let guard = Self {
+                guard = Some(Self {
                     desktop,
                     monitor: Monitor {
                         name: name.clone(),
                         ..Monitor::virtual_display(w, h)
                     },
-                };
+                });
                 hyprland_size(&name, w, h)?;
-                std::mem::forget(guard);
                 Some(name)
             }
             Desktop::Sway => {
@@ -116,6 +116,8 @@ impl VirtualOutput {
             }
             std::thread::sleep(Duration::from_millis(50));
         };
+        // From here `me` removes the output when it is dropped, failures included.
+        std::mem::forget(guard);
         let mut me = Self { desktop, monitor };
         if desktop == Desktop::Sway {
             run(
