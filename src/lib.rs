@@ -13,6 +13,7 @@ pub mod control;
 pub mod cursor;
 pub mod display;
 pub mod encode;
+pub mod firewall;
 pub mod input;
 pub mod launcher;
 pub mod passwd;

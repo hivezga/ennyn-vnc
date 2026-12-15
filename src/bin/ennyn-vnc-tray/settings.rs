@@ -10,6 +10,7 @@ use adw::prelude::*;
 use ennyn_vnc::config::Settings;
 use ennyn_vnc::config_edit::ConfigFile;
 use ennyn_vnc::control::{self, Request};
+use ennyn_vnc::firewall;
 use ennyn_vnc::passwd::PasswordFile;
 
 /// The direct-connection address the switch turns on.
@@ -202,11 +203,98 @@ fn build(
     net.add(&bonjour);
     let encrypt = adw::SwitchRow::builder()
         .title("Encrypt the whole session")
-        .subtitle("Experimental: not yet tested with a Mac")
+        .subtitle("AES on top of the login; checked with Screen Sharing 6.1")
         .active(settings.encrypt)
         .build();
     net.add(&encrypt);
     page.add(&net);
+
+    // Firewall.
+    let fw_group = adw::PreferencesGroup::builder()
+        .title("Firewall")
+        .description(
+            "Opening allows only the networks this computer is on. Both ask for your password.",
+        )
+        .build();
+    let fw_row = adw::ActionRow::builder()
+        .title("Ports for the Mac")
+        .subtitle("Checking…")
+        .build();
+    let fw_open = gtk::Button::builder()
+        .label("Open")
+        .valign(gtk::Align::Center)
+        .sensitive(false)
+        .build();
+    let fw_close = gtk::Button::builder()
+        .label("Close")
+        .valign(gtk::Align::Center)
+        .sensitive(false)
+        .build();
+    fw_row.add_suffix(&fw_open);
+    fw_row.add_suffix(&fw_close);
+    fw_group.add(&fw_row);
+    page.add(&fw_group);
+    let fw_show = {
+        let (row, open, close) = (fw_row.clone(), fw_open.clone(), fw_close.clone());
+        move |st: anyhow::Result<firewall::Status>| match st {
+            Ok(st) => {
+                row.set_subtitle(&st.summary());
+                let rules: Vec<String> = st.rules.iter().map(|r| r.to_string()).collect();
+                row.set_tooltip_text((!rules.is_empty()).then(|| rules.join("\n")).as_deref());
+                open.set_sensitive(st.manager.is_some() && !st.all_open());
+                close.set_sensitive(!st.rules.is_empty());
+            }
+            Err(e) => {
+                row.set_subtitle(&format!("{e:#}"));
+                open.set_sensitive(false);
+                close.set_sensitive(false);
+            }
+        }
+    };
+    let fw_refresh = {
+        let (dir, show) = (dir.clone(), fw_show.clone());
+        move || {
+            let (dir, show) = (dir.clone(), show.clone());
+            off_ui(
+                move || Settings::load(&dir).and_then(|s| firewall::status(&s)),
+                show,
+            );
+        }
+    };
+    fw_refresh();
+    for (button, opening) in [(fw_open.clone(), true), (fw_close.clone(), false)] {
+        let (dir, toast, show, row) = (dir.clone(), toast.clone(), fw_show.clone(), fw_row.clone());
+        let (open, close) = (fw_open.clone(), fw_close.clone());
+        button.connect_clicked(move |_| {
+            open.set_sensitive(false);
+            close.set_sensitive(false);
+            row.set_subtitle("Waiting for your password…");
+            let (dir, toast, show) = (dir.clone(), toast.clone(), show.clone());
+            let dir2 = dir.clone();
+            off_ui(
+                move || {
+                    let s = Settings::load(&dir)?;
+                    if opening {
+                        firewall::open(&s)
+                    } else {
+                        firewall::close(&s)
+                    }
+                },
+                move |r: anyhow::Result<firewall::Status>| {
+                    if let Err(e) = &r {
+                        toast.add_toast(adw::Toast::new(&format!("{e:#}")));
+                        // Show the real state again, whatever failed.
+                        off_ui(
+                            move || Settings::load(&dir2).and_then(|s| firewall::status(&s)),
+                            show,
+                        );
+                    } else {
+                        show(r);
+                    }
+                },
+            );
+        });
+    }
 
     // Password.
     let login = adw::PreferencesGroup::builder()
@@ -290,6 +378,7 @@ fn build(
     window.set_widget_name("settings");
 
     let original = Rc::new(RefCell::new(settings));
+    let fw_after_save = fw_refresh.clone();
     save.connect_clicked(move |_| {
         let mut cfg = match ConfigFile::load(&dir) {
             Ok(c) => c,
@@ -354,6 +443,7 @@ fn build(
         let output = new.output.clone();
         drop(old);
         *original.borrow_mut() = new;
+        fw_after_save();
         // The monitor applies at once; everything else needs a restart. Both ask the
         // server, so off the UI thread.
         let (dir2, toast2) = (dir.clone(), toast.clone());

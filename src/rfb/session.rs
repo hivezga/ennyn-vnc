@@ -187,6 +187,13 @@ struct Output {
 
 impl Output {
     async fn send(&mut self, msg: &[u8]) -> Result<()> {
+        debug!(
+            target: "ennyn_vnc::wire",
+            kind = msg.first().copied(),
+            len = msg.len(),
+            encrypted = self.enc.is_some(),
+            "to client"
+        );
         let write = async {
             match &mut self.enc {
                 Some(enc) => {
@@ -324,6 +331,12 @@ impl Session {
                 self.encodings = list;
                 debug!(encoding = self.encoding, "selected encoding");
                 self.offer_media_stream().await?;
+                // Advertising message 18 makes Screen Sharing treat this as a Mac server: it
+                // waits for display info before drawing anything (wayshare issue 39).
+                if self.cfg.stream_encryption && !self.supports(ENC_MEDIA_STREAM) {
+                    self.send_display_info(self.display_at(self.fb_size))
+                        .await?;
+                }
             }
             ClientMessage::FramebufferUpdateRequest {
                 incremental,
@@ -513,6 +526,19 @@ impl Session {
                     "ViewerClipboardSend"
                 );
                 self.clipboard_send(flags, uncompressed_len, &data);
+            }
+            ClientMessage::ServerScaling(scale) => {
+                // Screen Sharing forgets the cursor it was given when it rescales; send it again
+                // in full, with the display info and a whole frame.
+                info!(scale, "ServerScaling");
+                self.cursor_ids.clear();
+                self.cursor_serial = None;
+                self.cursor_pos = None;
+                if self.cfg.stream_encryption {
+                    self.send_display_info(self.display_at(self.fb_size))
+                        .await?;
+                }
+                self.pending = Some((0, 0, self.fb_size.0, self.fb_size.1));
             }
             ClientMessage::Ignored { kind, len } => debug!(kind, len, "ignored client message"),
         }
@@ -802,7 +828,14 @@ impl Session {
             };
             if let Some(msg) = msg {
                 self.out.send(&msg).await?;
-                debug!(serial = img.serial, bytes = msg.len(), "sent cursor image");
+                debug!(
+                    target: "ennyn_vnc::wire",
+                    serial = img.serial,
+                    bytes = msg.len(),
+                    w = img.width,
+                    h = img.height,
+                    "sent cursor image"
+                );
                 self.cursor_serial = Some(img.serial);
             }
         }
@@ -924,6 +957,8 @@ impl Session {
             .send(&crypt::encryption_update(&self.auth_key, &key, &iv))
             .await?;
         self.out.enc = Some(RecordWriter::new(&key, &iv));
+        // Screen Sharing also re-keys its key and mouse event encryption with the stream key.
+        self.auth_key = key;
         *self.keys.lock().unwrap() = Some((key, iv));
         info!("stream encryption on (server to client)");
         Ok(())
@@ -933,6 +968,7 @@ impl Session {
 async fn reader(mut rd: OwnedReadHalf, tx: Inbound, keys: StreamKeys) {
     loop {
         let msg = messages::read(&mut rd).await;
+        log_inbound(&msg, false);
         let switch = matches!(
             msg,
             Ok(ClientMessage::SetEncryption {
@@ -967,7 +1003,9 @@ async fn reader(mut rd: OwnedReadHalf, tx: Inbound, keys: StreamKeys) {
                 let t = rd.read_u16().await? as usize;
                 let mut record = vec![0u8; t];
                 rd.read_exact(&mut record).await?;
-                plain_wr.write_all(&records.open(&record)?).await?;
+                let plain = records.open(&record)?;
+                debug!(target: "ennyn_vnc::wire", record = t, plain = plain.len(), "record from client");
+                plain_wr.write_all(&plain).await?;
             }
         }
         .await;
@@ -981,10 +1019,22 @@ async fn reader(mut rd: OwnedReadHalf, tx: Inbound, keys: StreamKeys) {
     });
     loop {
         let msg = messages::read(&mut plain_rd).await;
+        log_inbound(&msg, true);
         let done = msg.is_err();
         if tx.send(msg).await.is_err() || done {
             return;
         }
+    }
+}
+
+fn log_inbound(msg: &Result<ClientMessage>, encrypted: bool) {
+    if tracing::enabled!(target: "ennyn_vnc::wire", tracing::Level::DEBUG) {
+        let text = match msg {
+            Ok(m) => format!("{m:?}"),
+            Err(e) => format!("error: {e:#}"),
+        };
+        let text: String = text.chars().take(120).collect();
+        debug!(target: "ennyn_vnc::wire", encrypted, msg = %text, "from client");
     }
 }
 
@@ -1457,6 +1507,87 @@ mod tests {
             .unwrap()
             .unwrap();
         b
+    }
+
+    /// Reads one encrypted record from the server and returns its plaintext.
+    async fn read_record(client: &mut TcpStream, records: &mut RecordReader) -> Vec<u8> {
+        let t = read_msg(client, 2).await;
+        let t = u16::from_be_bytes([t[0], t[1]]) as usize;
+        records.open(&read_msg(client, t).await).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stream_encryption_as_screen_sharing_does_it() {
+        use crate::rfb::dh::{ecb_decrypt, ecb_encrypt};
+        use crate::rfb::handshake::tests::drive_client_key;
+        let log = Arc::new(Log::default());
+        let mut cfg = test_config();
+        cfg.stream_encryption = true;
+        let input_log = log.clone();
+        cfg.input = Some(Arc::new(move |_, _| {
+            Ok(Box::new(FakeInput(input_log.clone())) as Box<dyn InputSink>)
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            run(stream, Arc::new(cfg), 7).await
+        });
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let (status, auth_key) = drive_client_key(&mut client, "wes", "pw").await.unwrap();
+        assert_eq!(status, 0);
+        client.write_all(&[0x81]).await.unwrap();
+        let init = read_msg(&mut client, 24).await;
+        let name_len = u32::from_be_bytes(init[20..24].try_into().unwrap()) as usize;
+        read_msg(&mut client, name_len).await;
+
+        // Screen Sharing 6.1's order: request keys, SetEncodings in the clear, then switch.
+        client
+            .write_all(&[0x12, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1])
+            .await
+            .unwrap();
+        let mut encodings = vec![2, 0, 0, 2];
+        for e in [ENC_ZLIB, pseudo::ENC_DISPLAY_INFO2] {
+            encodings.extend_from_slice(&e.to_be_bytes());
+        }
+        client.write_all(&encodings).await.unwrap();
+        client
+            .write_all(&[0x12, 0, 0, 2, 0, 1, 0, 0])
+            .await
+            .unwrap();
+
+        // The key update comes in the clear: version 1, then key and IV wrapped with the DH key.
+        let update = read_msg(&mut client, 52).await;
+        assert_eq!(update[..4], [0, 0, 0, 1]);
+        assert_eq!(i32::from_be_bytes(update[12..16].try_into().unwrap()), 1103);
+        let mut material: [u8; 32] = update[20..].try_into().unwrap();
+        ecb_decrypt(&auth_key, &mut material);
+        let (key, iv): ([u8; 16], [u8; 16]) = (
+            material[..16].try_into().unwrap(),
+            material[16..].try_into().unwrap(),
+        );
+
+        // Everything after it is in records, starting with the display info the viewer waits for.
+        let mut from_server = RecordReader::new(&key, &iv);
+        let first = read_record(&mut client, &mut from_server).await;
+        assert_eq!(first[..4], [0, 0, 0, 1]);
+        assert_eq!(
+            i32::from_be_bytes(first[12..16].try_into().unwrap()),
+            pseudo::ENC_DISPLAY_INFO2
+        );
+
+        // Mouse events now come encrypted with the stream key, inside records.
+        let mut block = [0u8; 16];
+        block[10] = 0xff;
+        block[12..14].copy_from_slice(&21i16.to_be_bytes());
+        block[14..16].copy_from_slice(&5i16.to_be_bytes());
+        ecb_encrypt(&key, &mut block);
+        let mut event = vec![16, 0];
+        event.extend_from_slice(&block);
+        let mut sealed = Vec::new();
+        RecordWriter::new(&key, &iv).seal(&event, &mut sealed);
+        client.write_all(&sealed).await.unwrap();
+        wait_until("encrypted pointer", || log.has("pointer 21")).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

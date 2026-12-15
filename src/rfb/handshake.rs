@@ -857,6 +857,15 @@ pub(crate) mod tests {
         user: &str,
         pass: &str,
     ) -> Result<u32> {
+        Ok(drive_client_key(client, user, pass).await?.0)
+    }
+
+    /// As `drive_client`, also returning the DH session key.
+    pub(crate) async fn drive_client_key<S: AsyncRead + AsyncWrite + Unpin>(
+        client: &mut S,
+        user: &str,
+        pass: &str,
+    ) -> Result<(u32, [u8; 16])> {
         let mut v = [0u8; 12];
         client.read_exact(&mut v).await?;
         assert_eq!(&v, SERVER_VERSION);
@@ -871,9 +880,9 @@ pub(crate) mod tests {
         let mut y = vec![0u8; key_len];
         client.read_exact(&mut p).await?;
         client.read_exact(&mut y).await?;
-        let (msg, _) = client_respond(g, &p, &y, user, pass);
+        let (msg, key) = client_respond(g, &p, &y, user, pass);
         client.write_all(&msg).await?;
-        Ok(client.read_u32().await?)
+        Ok((client.read_u32().await?, key))
     }
 
     #[tokio::test]

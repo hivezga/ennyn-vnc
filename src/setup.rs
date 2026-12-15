@@ -1,6 +1,6 @@
 //! `ennyn-vnc setup`: everything a new machine needs, in one go. It asks before each step
-//! that changes something outside `~/.config/ennyn-vnc`, never runs sudo, and prints the
-//! firewall command instead of running it.
+//! that changes something outside `~/.config/ennyn-vnc`. The only root step, opening the
+//! firewall, goes through pkexec, which asks for the password itself.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -273,8 +273,30 @@ pub fn run(dir: &Path, opts: Options) -> Result<()> {
 
     println!("5. Firewall");
     let settings = Settings::load(dir)?;
-    for line in firewall_hints(&settings) {
-        println!("  {line}");
+    match crate::firewall::status(&settings) {
+        Ok(st) => {
+            println!("  {}", st.summary());
+            if st.manager.is_some() && !st.all_open() {
+                let nets = crate::firewall::lan_networks();
+                if nets.is_empty() {
+                    println!("  this machine is on no private network to allow connections from");
+                } else if ask.yes_no(
+                    &format!(
+                        "  Allow connections from {} (asks for your password)?",
+                        nets.join(", ")
+                    ),
+                    false,
+                )? {
+                    match crate::firewall::open(&settings) {
+                        Ok(st) => println!("  {}", st.summary()),
+                        Err(e) => println!("  {e:#}"),
+                    }
+                } else {
+                    println!("  later: `ennyn-vnc firewall open`, or the tray's settings window");
+                }
+            }
+        }
+        Err(e) => println!("  could not read the firewall rules: {e:#}"),
     }
 
     if let Ok(desktop) = crate::backend::detect(settings.desktop)
@@ -327,51 +349,6 @@ pub fn run(dir: &Path, opts: Options) -> Result<()> {
         );
     }
     Ok(())
-}
-
-/// Commands to open the ports, for whichever firewall is running; nothing is run.
-pub fn firewall_hints(s: &Settings) -> Vec<String> {
-    let active = |unit: &str| {
-        Command::new("systemctl")
-            .args(["is-active", "--quiet", unit])
-            .status()
-            .is_ok_and(|st| st.success())
-    };
-    let mut ports = vec![(s.ssh_listen.port(), "tcp")];
-    for a in &s.rfb_listen {
-        if !a.ip().is_loopback() {
-            ports.push((a.port(), "tcp"));
-        }
-    }
-    if s.bonjour && s.rfb_listen.iter().any(|a| !a.ip().is_loopback()) {
-        ports.push((5353, "udp"));
-    }
-    ports.dedup();
-    // ufw.service stays "active" on Ubuntu even with the firewall off; its own setting says.
-    let ufw_on = std::fs::read_to_string("/etc/ufw/ufw.conf")
-        .is_ok_and(|t| t.lines().any(|l| l.trim() == "ENABLED=yes"));
-    if ufw_on {
-        let mut v = vec![
-            "ufw is on; to let the Mac in from your network, run (adjust the network):".into(),
-        ];
-        for (p, proto) in ports {
-            v.push(format!(
-                "sudo ufw allow from 192.168.0.0/16 to any port {p} proto {proto}"
-            ));
-        }
-        v
-    } else if active("firewalld") {
-        let mut v = vec!["firewalld is on; to let the Mac in, run:".into()];
-        for (p, proto) in ports {
-            v.push(format!(
-                "sudo firewall-cmd --permanent --add-port={p}/{proto}"
-            ));
-        }
-        v.push("sudo firewall-cmd --reload".into());
-        v
-    } else {
-        vec!["no ufw or firewalld running; nothing to open".into()]
-    }
 }
 
 #[cfg(test)]

@@ -24,12 +24,12 @@ Each milestone lists how it is checked. "Mac check" items are tracked in
 | 17 | Sway and niri | Sway done; niri untested | headless Sway in a VM; niri parser tests |
 | 18 | Virtual displays (`virtual_display`) | Done | GNOME, KDE and Sway VMs; Hyprland on this machine |
 | 19 | Reachable after a reboot: automatic login plus `lock_on_start` | Done; not on GNOME | KDE VM: locked at start, unlocked by typing |
-| 20 | Session encryption (`encrypt`) | Off by default: stalls with a real Mac after the key exchange | crypto unit tests; Mac 2026-12-14 |
+| 20 | Session encryption (`encrypt`) | Done; off by default | end-to-end test; Screen Sharing 6.1 on Hyprland |
+| 21 | Firewall open and close (`ennyn-vnc firewall`, settings window) | Done | parser tests; ufw on this machine, both buttons |
 
 ## Next
 
-1. Session encryption: find why Screen Sharing stalls after switching its stream (the
-   record format or the first encrypted message from the server).
+1. Decide whether `encrypt` defaults to on, after a Mac check on GNOME and KDE.
 2. The remaining Mac checks in TESTING.md: cursor shapes, clipboard images and the launcher.
 3. File transfer: reverse-engineer Screen Sharing's file copy with probes on a Mac.
 4. The real cursor shape on Hyprland, once Hyprland's cursor capture covers the cursors it

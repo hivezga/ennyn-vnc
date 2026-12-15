@@ -169,9 +169,15 @@ A debug build on this machine, reached directly on port 5901 with `approve = tru
   watch with mouse and keyboard ignored.
 - Screen, mouse and keyboard worked; the tray's Shared monitor switched the picture to
   DP-3 live; the tray's Disconnect dropped the Mac.
-- Session encryption fails: Screen Sharing sent message 18 (cmd 1, method 1), took the
-  1103 key update and switched its own stream (cmd 2, decrypted fine here), then sat at
-  "Connecting" with nothing more from either side. `encrypt` stays off by default.
+- Session encryption first stalled: Screen Sharing sent message 18 (cmd 1, method 1), took
+  the 1103 key update and switched its own stream (cmd 2), then sat at "Connecting".
+  Advertising message 18 makes it treat the server as a Mac (wayshare issue 39): it waits
+  for DisplayInfo2 after SetEncodings, encrypts key and mouse events with the new stream key,
+  and sends message 8 (a pad byte and a big-endian f64 scale, 1.0 seen) on every scaling or
+  full-screen change, after which it has dropped the cursor it was given. With display info
+  sent, the event key switched, and the cursor, display info and a full frame sent again on
+  message 8, the session ran encrypted both ways: picture, mouse, keyboard, scaling on and
+  off, full screen and quality switches, cursor kept throughout.
 
 ## Not yet verified with a real Mac
 
@@ -180,8 +186,8 @@ A debug build on this machine, reached directly on port 5901 with `approve = tru
 3. Whether Screen Sharing copes with the server ending its idle prompt connection after
    15 minutes.
 4. The generated launcher on macOS itself (the session above used a hand-typed `ssh -L`).
-5. Session encryption (`encrypt = true`): negotiated but the session stalls (see above).
-6. Cursor shapes on GNOME and KDE (seen in debug logs in the VMs only).
+5. Cursor shapes on GNOME and KDE (seen in debug logs in the VMs only).
+6. Session encryption on GNOME and KDE, and message 8 with a scale other than 1.0.
 
 Still out of scope: SRP login (type 36), dynamic resolution, the media
 path.

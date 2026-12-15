@@ -62,7 +62,8 @@ ennyn-vnc setup
 
 `setup` asks for the password Screen Sharing will use, asks whether to allow direct
 connections, installs a user service that starts with your desktop session, installs the
-tray icon, and prints the firewall commands to run (it never runs sudo itself). On GNOME
+tray icon, and offers to open the firewall (ufw or firewalld) to the networks this machine
+is on, which asks for your password through polkit. On GNOME
 it offers to stop the screen from blanking and locking. `--direct` and
 `--key mac_key.pub` answer two of the questions on the command line, and `--yes` takes the
 defaults for the rest.
@@ -137,9 +138,16 @@ most VPNs (there, type the address). If the firewall filters incoming UDP, allow
 `sudo ufw allow 5353/udp`. When a name is already taken, Avahi picks "desk #2". Set
 `bonjour = false` to publish nothing.
 
-- The login protects the password. The picture, your keystrokes (including passwords you
-  type on the remote desktop) and the clipboard cross the network unencrypted. A VPN
-  encrypts them; a home LAN does not.
+- The login protects the password. Without `encrypt = true`, the picture, your keystrokes
+  (including passwords you type on the remote desktop) and the clipboard cross the network
+  unencrypted. `encrypt = true` encrypts them against someone listening, but the login
+  behind it does not prove the server's identity, so it does not stop someone who can
+  intercept and relay the connection; a VPN or the SSH tunnel does.
+- `ennyn-vnc firewall` shows whether ufw or firewalld lets the Mac in; `ennyn-vnc firewall
+  open` allows Ennyn-vnc's ports from the networks this machine is on (private, VPN and
+  unique-local ranges, never anywhere), and `ennyn-vnc firewall close` removes every rule
+  for those ports. Both ask for your password. The tray's settings window has the same
+  buttons.
 - Use a long password: wrong guesses are slowed to about one a second in total, but that
   is all that stands between the network and your desktop.
 - If an address is not on the machine yet (a VPN that comes up after login), `serve`
@@ -185,8 +193,8 @@ virtual_display = "1920x1080"  # give each viewer a display of its own this size
 rfb_port = 5900            # loopback port of the RFB server
 rfb_listen = []            # more RFB addresses for direct connections, LAN or VPN only
 bonjour = true             # list a direct address in Finder (needs rfb_listen and Avahi)
-encrypt = false            # encrypt the whole session, not just the password (untested
-                           # with a Mac yet, so off by default)
+encrypt = false            # encrypt the whole session, not just the password (AES-128
+                           # records, as a Mac server does; checked with Screen Sharing 6.1)
 ssh_listen = "[::]:5922"   # SSH listener address (this default takes IPv4 and IPv6)
 lock_on_start = false      # lock the session when the server starts (once per boot), for
                            # automatic login; unlock it from the Mac (not on GNOME)
@@ -225,7 +233,7 @@ one Wayland capture protocol on Hyprland and Sway, if the compositor's other one
 - Screen Sharing rejects servers without a login, so there is a second prompt after SSH.
   That login (Apple's type 30) protects the password only with an unauthenticated
   Diffie-Hellman exchange and AES-128-ECB; treat the SSH tunnel or the VPN as the security boundary. After login
-  nothing is encrypted. Any local user on the Linux machine, and with `rfb_listen` anyone
+  nothing is encrypted unless `encrypt = true`. Any local user on the Linux machine, and with `rfb_listen` anyone
   who can reach that address, can try passwords: wrong ones are answered one at a time,
   a second apart, across all connections.
 - Anyone who logs in controls your desktop session as you.

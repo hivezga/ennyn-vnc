@@ -86,6 +86,9 @@ pub enum ClientMessage {
         uncompressed_len: u32,
         data: Vec<u8>,
     },
+    /// Apple message 8, sent on scaling and full-screen changes once message 18 is advertised:
+    /// one padding byte, then the scale as a big-endian f64 (1.0 seen on both toggles).
+    ServerScaling(f64),
     Ignored {
         kind: u8,
         len: u64,
@@ -260,6 +263,11 @@ pub async fn read<R: AsyncRead + Unpin>(r: &mut R) -> Result<ClientMessage> {
                 features: b[0x22 - 4..0x42 - 4].try_into().unwrap(),
             })
         }
+        8 => {
+            let mut b = [0u8; 9];
+            r.read_exact(&mut b).await?;
+            ClientMessage::ServerScaling(f64::from_be_bytes(b[1..].try_into().unwrap()))
+        }
         100 => ClientMessage::Ignored { kind, len: 1 },
         _ => {
             let len = ignored_len(kind, r).await?;
@@ -400,6 +408,13 @@ mod tests {
         assert_eq!(n, 7);
         let (_, n) = parse(&[13, 0, 0, 0, 0, 0, 0, 1, 0xaa]).await;
         assert_eq!(n, 8);
+    }
+
+    #[tokio::test]
+    async fn server_scaling() {
+        let (m, n) = parse(&[8, 0, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0, 0xaa]).await;
+        assert!(matches!(m, ClientMessage::ServerScaling(s) if s == 1.0));
+        assert_eq!(n, 10);
     }
 
     #[tokio::test]

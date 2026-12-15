@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use tracing::{info, warn};
 
 use ennyn_vnc::config::{self, Settings};
@@ -57,7 +57,7 @@ enum Command {
     /// Show what `serve` would use: files, monitor, keys.
     Check,
     /// Set up this machine: password, how the Mac connects, a service that starts with the
-    /// desktop session, the tray icon, and the firewall command to run. Asks before each
+    /// desktop session, the tray icon, and the firewall. Asks before each
     /// change outside ~/.config/ennyn-vnc.
     Setup {
         /// Allow direct vnc:// connections on the local network or VPN.
@@ -98,6 +98,17 @@ enum Command {
     },
     /// Turn a waiting viewer away.
     Deny { id: u64 },
+    /// Show whether the firewall (ufw or firewalld) lets the Mac in, or open or close the
+    /// ports. Opening allows only the networks this machine is on; both ask for your password.
+    Firewall { action: Option<FirewallAction> },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum FirewallAction {
+    /// Allow Ennyn-vnc's ports from this machine's networks.
+    Open,
+    /// Remove every rule that lets traffic in to Ennyn-vnc's ports.
+    Close,
 }
 
 fn main() -> Result<()> {
@@ -162,6 +173,7 @@ fn main() -> Result<()> {
             answer_request(&dir, id, answer)
         }
         Command::Deny { id } => answer_request(&dir, id, ennyn_vnc::approval::Answer::Deny),
+        Command::Firewall { action } => firewall(&dir, action),
         Command::Disconnect { id } => {
             match control::request(&dir, &control::Request::Disconnect { id })? {
                 control::Reply::Disconnected(n) => {
@@ -172,6 +184,40 @@ fn main() -> Result<()> {
             }
         }
     }
+}
+
+fn firewall(dir: &Path, action: Option<FirewallAction>) -> Result<()> {
+    use ennyn_vnc::firewall as fw;
+    let settings = Settings::load(dir)?;
+    let st = fw::status(&settings)?;
+    let cmds = match action {
+        None => {
+            println!("{}", st.summary());
+            for r in &st.rules {
+                println!("  allowed: {r}");
+            }
+            if st.manager.is_some() && !st.all_open() {
+                println!(
+                    "`ennyn-vnc firewall open` allows: {}",
+                    fw::lan_networks().join(", ")
+                );
+            }
+            return Ok(());
+        }
+        Some(FirewallAction::Open) => fw::open_commands(&st, &fw::lan_networks())?,
+        Some(FirewallAction::Close) => fw::close_commands(&st)?,
+    };
+    if cmds.is_empty() {
+        println!("Nothing to change. {}", st.summary());
+        return Ok(());
+    }
+    println!("Running as root:");
+    for c in &cmds {
+        println!("  {}", c.join(" "));
+    }
+    fw::run_as_root(&cmds)?;
+    println!("{}", fw::status(&settings)?.summary());
+    Ok(())
 }
 
 fn answer_request(dir: &Path, id: u64, answer: ennyn_vnc::approval::Answer) -> Result<()> {
