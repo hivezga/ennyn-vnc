@@ -5,7 +5,7 @@
 #   systemctl --user enable --now ennyn-vnc
 # It starts with the graphical session and finds the session's Wayland socket by itself.
 [Unit]
-Description=Ennyn-vnc: Screen Sharing access to this desktop over SSH
+Description=Ennyn-vnc: Screen Sharing access to this desktop
 After=graphical-session.target
 PartOf=graphical-session.target
 

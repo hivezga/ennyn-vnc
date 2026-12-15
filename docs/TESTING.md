@@ -98,6 +98,81 @@ project's chat through the session, and confirmed each of:
 The server log showed the Mac's LAN address on port 5900 and the usual short connections
 around the password prompt.
 
+## GNOME from a real Mac (2026-12-14, v0.3.0, Screen Sharing 6.1, macOS 26.7.2)
+
+The Ubuntu 26.04 GNOME 50.1 VM, with `rfb_listen = ["[::]:5900"]` and the host forwarding
+LAN port 5901 to it, listed in Finder through a record published on the host. Connected
+directly (no SSH); Mutter's screen cast started on Virtual-1. The person at the Mac reported
+the picture, typing and the clipboard working. A wrong name was refused and the next login
+succeeded.
+
+## KDE from a real Mac (2026-12-14, v0.3.0, Screen Sharing 6.1, macOS 26.7.3)
+
+The Ubuntu 26.04 Plasma 6.6.7 VM, set up as for GNOME above (direct connection through LAN
+port 5901, Finder record from the host). At first Screen Sharing logged in and hung up at
+once, about a thousand times in a row: KDE's clipboard held empty text, the server sent it
+as an empty ServerCutText, and the client drops the connection on that. With text in the
+clipboard the session stayed up, and the person at the Mac reported typing and the
+clipboard working both ways. The server now never sends an empty ServerCutText
+(`empty_clipboard_is_not_sent`); that build has not yet been run against the Mac.
+
+## Cursor shapes (2026-12-14, before release)
+
+Server debug logs while `live_server` logged in and clicked:
+
+- GNOME 50.1 VM: Mutter sent cursor metadata (384x384 region); clicking into Text Editor
+  changed the cursor to a 24x24 image with hotspot (11, 12), which went to the viewer.
+- Plasma 6.6.7 VM: KWin sent cursor metadata (256x256 region); the Breeze arrow (32x32,
+  hotspot (4, 4)) switched to the text beam (hotspot (16, 15)) over Konsole and back, and a
+  new session started with the current shape.
+- Hyprland 0.57.2 (this machine, capture only): the cursor session reported size and
+  hotspot changes, but every image was fully transparent, so the viewer kept the theme
+  arrow; sessions ran as before.
+- Not yet seen from a real Mac.
+
+## Sway, monitor switching, approvals, tray and setup (2026-12-14, before release)
+
+- Sway 1.11, headless in the Ubuntu VM (no GPU, pixman): detected from `XDG_CURRENT_DESKTOP`
+  and listed through `swaymsg`; capture fell back to wl_shm as there is no render node;
+  `live_server` clicked into foot and typed "hello sway", which arrived. Its clipboard could
+  not be tried: headless Sway has no seat without input devices. niri: parser tests only
+  (no Ubuntu package).
+- Monitor switching on this Hyprland machine (capture only): `ennyn-vnc output DP-3` moved a
+  connected test viewer from DP-1 (3440x1440) to DP-3 (2560x1440); a wrong name was refused.
+- Approvals in the GNOME VM: the notification showed Allow, View only and Deny; clicking
+  Allow and answering `ennyn-vnc approve 1 --view-only` both let the viewer in as asked.
+- Tray and settings window in the GNOME VM (AppIndicator extension): icon, menu, settings
+  window, and Save rewriting `config.toml` with a restart offer.
+- `ennyn-vnc setup --yes --direct --key` in the GNOME VM: key added, user service written,
+  enabled and started, tray installed and started, firewall commands printed. The `.deb`
+  installed with apt on Ubuntu 26.04.
+- Clipboard images: PNG both ways in a session test; not tried with a Mac.
+- Virtual displays (`virtual_display = "1600x900"`): GNOME VM (Mutter added a 1600x900
+  monitor for the viewer and removed it after), KDE VM (KWin's "Virtual-Ennyn-vnc", input
+  mapped onto it), headless Sway (HEADLESS-2 created, captured, typed into, unplugged).
+  Hyprland 0.57.2 on this machine (capture only): `ennyn-vnc-PID-1` was created at
+  1600x900, captured and removed when the viewer left, and a planted leftover
+  (`ennyn-vnc-999999-1`) was removed at startup. Sizing it needed `hyprctl eval` with the
+  Lua config API: 0.57 with a Lua config answers `keyword` with "unknown request".
+- After the review fixes (GNOME VM): wlr-screencopy through wl_shm on headless Sway
+  (`ENNYN_CAPTURE=wlr`, no render node) captured and typed; two viewers connecting at once
+  each got their own 1600x900 virtual display, made one after the other; `setup` run twice
+  restarted the service only the first time (its unit had changed).
+- `lock_on_start` in the KDE VM (automatic login): locked when the server started,
+  unlocked by typing the password through a viewer, not locked again on a server restart.
+
+## Hyprland from a real Mac (2026-12-14, before release, Screen Sharing 6.1, macOS 26.7.3)
+
+A debug build on this machine, reached directly on port 5901 with `approve = true`:
+
+- Approval: the notification's Allow let the viewer in with control; View only let it
+  watch with mouse and keyboard ignored.
+- Screen, mouse and keyboard worked; the tray's Shared monitor switched the picture to
+  DP-3 live; the tray's Disconnect dropped the Mac.
+- Session encryption fails: Screen Sharing sent message 18 (cmd 1, method 1), took the
+  1103 key update and switched its own stream (cmd 2, decrypted fine here), then sat at
+  "Connecting" with nothing more from either side. `encrypt` stays off by default.
+
 ## Not yet verified with a real Mac
 
 1. A key-by-key pass: á and ü through the dead key, Caps Lock, ⌘ and ⌥ shortcuts.
@@ -105,9 +180,10 @@ around the password prompt.
 3. Whether Screen Sharing copes with the server ending its idle prompt connection after
    15 minutes.
 4. The generated launcher on macOS itself (the session above used a hand-typed `ssh -L`).
-5. Any session on GNOME or KDE from a real Mac.
+5. Session encryption (`encrypt = true`): negotiated but the session stalls (see above).
+6. Cursor shapes on GNOME and KDE (seen in debug logs in the VMs only).
 
-Still out of scope: SRP login (type 36), dynamic resolution, stream encryption, the media
+Still out of scope: SRP login (type 36), dynamic resolution, the media
 path.
 
 ## Manual check from a Mac

@@ -1,6 +1,8 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
-// Ennyn-vnc: removed the GL tile differ (diff, gl), used only by the media path.
+// Ennyn-vnc: removed the GL tile differ (diff, gl), used only by the media path. Without
+// linux-dmabuf or a render node, capture uses wl_shm (headless compositors, VMs), through
+// either protocol.
 
 //! Zero-copy capture of a Wayland output into GPU dmabufs.
 //!
@@ -172,6 +174,10 @@ impl Capturer {
 
         let mut state = State::new(&globals, &qh)?;
         state.alloc.memory = opts.memory;
+        if state.dmabuf.is_none() {
+            // No way to hand dmabufs over; the flag sends every capture through wl_shm.
+            state.alloc.gbm_map_failed = true;
+        }
         queue.roundtrip(&mut state)?;
         let wl_output = match output {
             Some(name) => state
@@ -484,7 +490,7 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for State {
 struct State {
     outputs: Vec<(wl_output::WlOutput, Option<String>)>,
     output: Option<wl_output::WlOutput>,
-    dmabuf: ZwpLinuxDmabufV1,
+    dmabuf: Option<ZwpLinuxDmabufV1>,
     dmabuf_formats: DmabufFormats,
     default_feedback: DefaultFeedback,
     ext_mgr: Option<ExtImageCopyCaptureManagerV1>,
@@ -492,6 +498,8 @@ struct State {
     wlr_mgr: Option<ZwlrScreencopyManagerV1>,
     shm: Option<WlShm>,
     pending_shm: Vec<wl_shm::Format>,
+    /// wlr-screencopy's XRGB8888 wl_shm offer for the frame being set up.
+    wlr_shm: Option<(u32, u32)>,
     ext: Option<(ExtImageCaptureSourceV1, ExtImageCopyCaptureSessionV1)>,
 
     /// Constraints being collected from session events until `done`.
@@ -527,7 +535,7 @@ impl State {
             outputs,
             output: None,
             // v2 offers formats without modifiers. v4 omits the events used by wlr capture.
-            dmabuf: globals.bind(qh, 2..=3, ()).context("zwp_linux_dmabuf_v1")?,
+            dmabuf: globals.bind(qh, 2..=3, ()).ok(),
             dmabuf_formats: DmabufFormats::default(),
             default_feedback: DefaultFeedback::default(),
             ext_mgr: globals.bind(qh, 1..=1, ()).ok(),
@@ -535,13 +543,20 @@ impl State {
             wlr_mgr: globals.bind(qh, 3..=3, ()).ok(),
             shm: globals.bind(qh, 1..=1, ()).ok(),
             pending_shm: Vec::new(),
+            wlr_shm: None,
             ext: None,
             pending: Vec::new(),
             pending_size: (0, 0),
             pending_device: None,
             constraints: None,
             stopped: false,
-            alloc: Allocator::new(None)?,
+            alloc: match Allocator::new(None) {
+                Ok(a) => a,
+                Err(e) => {
+                    tracing::info!("no GPU for capture ({e:#}); capturing through wl_shm");
+                    Allocator::shm_only()
+                }
+            },
             pool: Vec::new(),
             inflight: None,
             seq: 0,
@@ -614,7 +629,11 @@ impl State {
         };
 
         let import_modifier = alloc::import_modifier(alloc.modifier, &c.modifiers)?;
-        let params = self.dmabuf.create_params(qh, ());
+        let params = self
+            .dmabuf
+            .as_ref()
+            .context("the compositor offers no linux-dmabuf")?
+            .create_params(qh, ());
         for (i, p) in alloc.planes.iter().enumerate() {
             tracing::debug!(
                 id = alloc.id,
@@ -900,6 +919,12 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for State {
         qh: &QueueHandle<Self>,
     ) {
         match event {
+            wlr_frame::Event::Buffer {
+                format: WEnum::Value(wl_shm::Format::Xrgb8888),
+                width,
+                height,
+                ..
+            } => state.wlr_shm = Some((width, height)),
             wlr_frame::Event::LinuxDmabuf {
                 format,
                 width,
@@ -912,6 +937,29 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for State {
             }
             wlr_frame::Event::BufferDone => {
                 let formats = std::mem::take(&mut state.pending);
+                let shm_offer = state.wlr_shm.take().filter(|_| state.shm.is_some());
+                // Without a GPU (or a working GBM map) go through wl_shm when offered.
+                if let Some((width, height)) = shm_offer
+                    && (state.alloc.gbm_map_failed || formats.is_empty())
+                {
+                    tracing::debug!(width, height, "wlr capture constraints: wl_shm");
+                    state.set_constraints(Constraints::shm(width, height));
+                    match state.take_buffer(qh) {
+                        Ok(buffer) => {
+                            frame.copy_with_damage(&buffer.wl_buffer);
+                            if let Some(f) = state.inflight_mut() {
+                                f.buffer = Some(buffer);
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(f) = state.inflight_mut() {
+                                f.status = Status::Failed(None);
+                                f.error = Some(e);
+                            }
+                        }
+                    }
+                    return;
+                }
                 let Some((fourcc, modifiers)) =
                     select_format(&formats, state.alloc.memory).cloned()
                 else {

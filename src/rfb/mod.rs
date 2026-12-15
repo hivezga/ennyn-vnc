@@ -44,6 +44,17 @@ pub struct Config {
     pub device_info: Option<DeviceInfo>,
     /// Creates the framebuffer source for each session. Defaults to a test pattern.
     pub frame_source: FrameSourceFactory,
+    /// Bumped when the shared monitor changes; running sessions then recreate their frame
+    /// source, cursor and input from the factories.
+    pub output_generation: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// Logged-in sessions, for status and disconnecting.
+    pub viewers: Arc<crate::viewers::Viewers>,
+    /// With `approve = true`: someone at the machine must allow each login.
+    pub approvals: Option<Arc<crate::approval::Approvals>>,
+    /// Every viewer only watches.
+    pub view_only: bool,
+    /// Held while a session makes its capture, cursor and input (see `session::run`).
+    pub setup_lock: Arc<tokio::sync::Mutex<()>>,
     pub cursor_source: CursorSourceFactory,
     pub display: Option<Arc<dyn DisplayControl>>,
     /// Apple shared pasteboard. Also set `clipboard` to a `TextBridge` over it for msgs 3/6.
@@ -105,6 +116,11 @@ impl Config {
             input: None,
             clipboard_backend: None,
             pending: handshake::PendingSlots::default(),
+            output_generation: None,
+            viewers: Arc::default(),
+            approvals: None,
+            view_only: false,
+            setup_lock: Arc::default(),
             frame_source: Arc::new(move || {
                 Ok(Box::new(crate::source::TestPattern::new(width, height))
                     as Box<dyn crate::source::FrameSource>)

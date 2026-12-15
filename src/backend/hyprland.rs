@@ -75,17 +75,30 @@ impl FrameSource for CaptureFrames {
     }
 }
 
-pub fn capture_factory(output: String) -> FrameSourceFactory {
+pub fn capture_factory(selection: Arc<super::Selection>) -> FrameSourceFactory {
     Arc::new(move || {
+        if let Some(size) = selection.virtual_size() {
+            let vout = super::virtual_output::VirtualOutput::create(selection.desktop(), size)?;
+            selection.set_resolved(vout.monitor.clone());
+            let src = CaptureSource::new(Some(&vout.monitor.name))?;
+            let name = vout.monitor.name.clone();
+            info!(size = ?src.size(), output = %name, "capturing a virtual display");
+            return Ok(Box::new(super::Guarded {
+                inner: Box::new(CaptureFrames(src)),
+                _guard: Box::new(vout),
+            }) as Box<dyn FrameSource>);
+        }
+        let output = selection.resolve()?.name;
         let src = CaptureSource::new(Some(&output))?;
         info!(size = ?src.size(), output = %output, "capturing");
         Ok(Box::new(CaptureFrames(src)) as Box<dyn FrameSource>)
     })
 }
 
-/// Virtual keyboard and pointer bound to `output`.
-pub fn input_factory(output: String, keyboard: KeyboardConfig) -> InputFactory {
+/// Virtual keyboard and pointer bound to the monitor of the newest capture.
+pub fn input_factory(selection: Arc<super::Selection>, keyboard: KeyboardConfig) -> InputFactory {
     Arc::new(move |w, h| {
+        let output = selection.resolved()?.name;
         let sink = crate::input::wayland::WaylandInput::connect(
             Some(&output),
             w,

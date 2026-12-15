@@ -1,0 +1,15 @@
+# systemd user unit installed by the ennyn-vnc package. Enable it for your session with
+#   systemctl --user enable --now ennyn-vnc
+# or run `ennyn-vnc setup`, which also sets the password and the rest.
+[Unit]
+Description=Ennyn-vnc: Screen Sharing access to this desktop
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/ennyn-vnc serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

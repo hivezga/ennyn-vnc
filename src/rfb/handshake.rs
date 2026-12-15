@@ -69,6 +69,14 @@ pub struct Session {
 pub struct Authenticated {
     pub username: String,
     pub session_key: [u8; 16],
+    /// The person at the machine allowed watching only.
+    pub view_only: bool,
+}
+
+/// Someone at the machine must allow each login (`approve = true`).
+pub struct Gate {
+    pub approvals: Arc<crate::approval::Approvals>,
+    pub peer: Option<std::net::IpAddr>,
 }
 
 /// How long a connection may sit before choosing a security type. Screen Sharing holds its
@@ -195,7 +203,7 @@ pub async fn authenticate<S>(stream: &mut S, auth: &AuthConfig) -> Result<Option
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    authenticate_with(stream, auth, &PendingSlots::new(1)).await
+    authenticate_with(stream, auth, &PendingSlots::new(1), None).await
 }
 
 /// Version exchange and login. `None` means the connection ended without an attempt:
@@ -205,6 +213,7 @@ pub async fn authenticate_with<S>(
     stream: &mut S,
     auth: &AuthConfig,
     pending: &PendingSlots,
+    gate: Option<&Gate>,
 ) -> Result<Option<Authenticated>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -280,26 +289,63 @@ where
     drop(slot);
     debug!(selected, "client selected security type");
     let login = async {
-        let result = match (selected, &auth.srp, &auth.dh) {
+        match (selected, &auth.srp, &auth.dh) {
             (SECURITY_SRP, Some(rec), _) => srp_auth(stream, rec).await,
             (30..=32, _, Some(dh)) => dh_auth(stream, dh.clone(), &pending.turn).await,
             _ => {
                 fail(stream, "unsupported security type").await?;
                 bail!("client selected unsupported security type {selected}");
             }
-        };
-        let (username, session_key) = result?;
-        stream.write_u32(0).await?;
-        Ok((username, session_key))
+        }
     };
     let (username, session_key) = tokio::time::timeout(PHASE_TIMEOUT, login)
         .await
         .map_err(|_| anyhow::anyhow!("login timed out after {PHASE_TIMEOUT:?}"))??;
-    info!(user = %username, method = selected, "authenticated");
+    // The password was right; the person at the machine may still have to agree. The
+    // result goes out only after that, so a refusal reads as a failed login.
+    let view_only = match gate {
+        None => false,
+        Some(g) => match ask_while_connected(stream, g, &username).await? {
+            crate::approval::Answer::Control => false,
+            crate::approval::Answer::ViewOnly => true,
+            crate::approval::Answer::Deny => {
+                fail(
+                    stream,
+                    "the person at this computer did not allow the connection",
+                )
+                .await?;
+                bail!("login by {username:?} was not allowed");
+            }
+        },
+    };
+    stream.write_u32(0).await?;
+    info!(user = %username, method = selected, view_only, "authenticated");
     Ok(Some(Authenticated {
         username,
         session_key,
+        view_only,
     }))
+}
+
+/// Waits for the person at the machine, giving up (and withdrawing the request) if the
+/// viewer disconnects meanwhile. Screen Sharing sends nothing until it gets the result, so
+/// anything readable here is the connection closing.
+async fn ask_while_connected<S>(
+    stream: &mut S,
+    gate: &Gate,
+    username: &str,
+) -> Result<crate::approval::Answer>
+where
+    S: AsyncRead + Unpin,
+{
+    let mut probe = [0u8; 1];
+    tokio::select! {
+        a = gate.approvals.ask(username, gate.peer) => Ok(a),
+        r = stream.read(&mut probe) => match r {
+            Ok(0) | Err(_) => bail!("the viewer left while waiting for approval"),
+            Ok(_) => bail!("the viewer sent data while waiting for approval"),
+        },
+    }
 }
 
 /// ClientInit and ServerInit. Returns the client's flags byte.
@@ -570,7 +616,9 @@ pub(crate) mod tests {
         let (mut client, mut server) = tokio::io::duplex(4096);
         let (auth, pending) = (dh_config(), pending.clone());
         let srv =
-            tokio::spawn(async move { authenticate_with(&mut server, &auth, &pending).await });
+            tokio::spawn(
+                async move { authenticate_with(&mut server, &auth, &pending, None).await },
+            );
         let mut hello = [0u8; 12];
         client.read_exact(&mut hello).await.unwrap();
         client.write_all(b"RFB 003.889\n").await.unwrap();
@@ -603,7 +651,8 @@ pub(crate) mod tests {
         let _idle = [idle_client(&pending).await, idle_client(&pending).await];
         let (mut client, mut server) = tokio::io::duplex(4096);
         let (auth, p) = (dh_config(), pending.clone());
-        let srv = tokio::spawn(async move { authenticate_with(&mut server, &auth, &p).await });
+        let srv =
+            tokio::spawn(async move { authenticate_with(&mut server, &auth, &p, None).await });
         assert_eq!(drive_client(&mut client, "wes", "pw").await.unwrap(), 0);
         assert!(srv.await.unwrap().unwrap().is_some());
     }
@@ -654,6 +703,68 @@ pub(crate) mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_person_at_the_machine_decides() {
+        use crate::approval::{Answer, Approvals};
+        for (answer, ok, view_only) in [
+            (Answer::Control, true, false),
+            (Answer::ViewOnly, true, true),
+            (Answer::Deny, false, false),
+        ] {
+            let approvals = Arc::new(Approvals::default());
+            let (mut client, mut server) = tokio::io::duplex(4096);
+            let auth = dh_config();
+            let gate = Gate {
+                approvals: approvals.clone(),
+                peer: None,
+            };
+            let srv = tokio::spawn(async move {
+                authenticate_with(&mut server, &auth, &PendingSlots::new(1), Some(&gate)).await
+            });
+            let answerer = tokio::spawn(async move {
+                while approvals.pending().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                assert_eq!(approvals.pending()[0].user, "wes");
+                approvals.answer(approvals.pending()[0].id, answer);
+            });
+            let status = drive_client(&mut client, "wes", "pw").await.unwrap();
+            answerer.await.unwrap();
+            assert_eq!(status == 0, ok, "{answer:?}");
+            match srv.await.unwrap() {
+                Ok(Some(a)) => assert_eq!(a.view_only, view_only),
+                Ok(None) => panic!("no login"),
+                Err(e) => assert!(!ok, "{e:#}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_viewer_leaving_withdraws_its_approval_request() {
+        use crate::approval::Approvals;
+        let approvals = Arc::new(Approvals::default());
+        let (mut client, mut server) = tokio::io::duplex(4096);
+        let auth = dh_config();
+        let gate = Gate {
+            approvals: approvals.clone(),
+            peer: None,
+        };
+        let srv = tokio::spawn(async move {
+            authenticate_with(&mut server, &auth, &PendingSlots::new(1), Some(&gate)).await
+        });
+        // Log in, then hang up while the request waits.
+        let login = tokio::spawn(async move {
+            let _ = drive_client(&mut client, "wes", "pw").await;
+        });
+        while approvals.pending().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        login.abort();
+        let _ = login.await;
+        assert!(srv.await.unwrap().is_err());
+        assert!(approvals.pending().is_empty());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn wrong_password_answer_is_delayed() {
         let (mut client, mut server) = tokio::io::duplex(4096);
@@ -676,7 +787,7 @@ pub(crate) mod tests {
                     let (mut client, mut server) = tokio::io::duplex(4096);
                     let auth = dh_config();
                     let srv = tokio::spawn(async move {
-                        authenticate_with(&mut server, &auth, &pending).await
+                        authenticate_with(&mut server, &auth, &pending, None).await
                     });
                     assert_ne!(drive_client(&mut client, "wes", "wrong").await.unwrap(), 0);
                     assert!(srv.await.unwrap().is_err());

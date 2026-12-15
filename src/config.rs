@@ -13,11 +13,14 @@ pub const DEFAULT_SSH_PORT: u16 = 5922;
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    /// Desktop to drive: `hyprland`, `gnome` or `kde`. Default: detected.
+    /// Desktop to drive: `hyprland`, `gnome`, `kde`, `sway` or `niri`. Default: detected.
     pub desktop: Option<crate::backend::Desktop>,
     /// Monitor to share, by connector name (`ennyn-vnc check` lists them). Default: the only
     /// monitor, or the focused one (GNOME: the primary one) when there are several.
     pub output: Option<String>,
+    /// Give viewers a display of this size (`1920x1080`) that exists only for them, instead
+    /// of a monitor. Default: off.
+    pub virtual_display: Option<String>,
     /// Name shown in the Screen Sharing window title. Default: the host name.
     pub name: Option<String>,
     /// Loopback port of the RFB server.
@@ -30,6 +33,17 @@ pub struct Settings {
     pub bonjour: bool,
     /// Address of the SSH listener. Default `[::]:5922`, which takes IPv4 and IPv6.
     pub ssh_listen: SocketAddr,
+    /// Offer Screen Sharing's encryption of the whole session (picture, keys, clipboard),
+    /// not just the password. Off until it has been checked against a real Mac.
+    pub encrypt: bool,
+    /// Ask the person at this computer to allow each viewer (a notification with Allow,
+    /// View only and Deny). Off: the password is enough.
+    pub approve: bool,
+    /// Viewers only watch: keys, pointer and clipboard from them are ignored.
+    pub view_only: bool,
+    /// Lock the session when the server starts with it (once per boot), for automatic login:
+    /// the viewer unlocks it by typing the password. Not on GNOME.
+    pub lock_on_start: bool,
     /// Inject the viewer's keyboard and pointer.
     pub input: bool,
     /// Share the clipboard.
@@ -60,12 +74,17 @@ impl Default for Settings {
         Self {
             desktop: None,
             output: None,
+            virtual_display: None,
             name: None,
             rfb_port: DEFAULT_RFB_PORT,
             rfb_listen: Vec::new(),
             bonjour: true,
             // `[::]` also accepts IPv4 on Linux unless net.ipv6.bindv6only is set.
             ssh_listen: SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, DEFAULT_SSH_PORT)),
+            encrypt: false,
+            approve: false,
+            view_only: false,
+            lock_on_start: false,
             input: true,
             clipboard: true,
             keyboard: Keyboard::default(),

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ennyn-vnc
+GenericName=Screen Sharing server
+Comment=Let a Mac's Screen Sharing see and control this desktop
+Exec=ennyn-vnc-tray --settings
+Icon=io.github.hivezga.EnnynVnc
+Terminal=false
+Categories=Network;RemoteAccess;GTK;
+Keywords=vnc;remote;desktop;screen;sharing;mac;
+StartupNotify=true

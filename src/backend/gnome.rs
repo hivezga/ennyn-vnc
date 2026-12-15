@@ -251,7 +251,14 @@ impl Gnome {
     }
 
     /// Starts a session sharing `connector` and returns its frames.
-    pub fn frames(&self, connector: &str) -> Result<Box<dyn FrameSource>> {
+    /// A stream of monitor `connector`, or with an empty connector a virtual monitor of
+    /// `size`.
+    pub fn frames(
+        &self,
+        connector: &str,
+        cursor: Arc<super::CursorCell>,
+        size: Option<(u32, u32)>,
+    ) -> Result<Box<dyn FrameSource>> {
         let (reply, rx) = std::sync::mpsc::channel();
         let closed = Closed::default();
         self.tx
@@ -273,6 +280,8 @@ impl Gnome {
         Ok(Box::new(super::pipewire::PwFrames::new(
             node,
             Box::new(guard),
+            cursor,
+            size,
         )?))
     }
 
@@ -520,12 +529,20 @@ impl Service {
             .context("creating a screen-cast session")?;
         let sc = Proxy::new_owned(conn.clone(), SC_NAME, sc_path, SC_SESSION).await?;
         let mut rec: HashMap<&str, Variant> = HashMap::new();
-        // Hidden: the viewer draws the pointer image the session sends.
-        rec.insert("cursor-mode", Variant::new(0u32));
-        let stream_path: OwnedObjectPath = sc
-            .call("RecordMonitor", &(connector, rec))
-            .await
-            .with_context(|| format!("recording monitor {connector}"))?;
+        // Metadata: the cursor image comes beside the picture, not in it, and the viewer
+        // draws it at its own mouse position.
+        rec.insert("cursor-mode", Variant::new(2u32));
+        let stream_path: OwnedObjectPath = if connector.is_empty() {
+            // A virtual monitor; its size is what the PipeWire format asks for.
+            rec.insert("is-platform", Variant::new(true));
+            sc.call("RecordVirtual", &(rec,))
+                .await
+                .context("creating a virtual monitor")?
+        } else {
+            sc.call("RecordMonitor", &(connector, rec))
+                .await
+                .with_context(|| format!("recording monitor {connector}"))?
+        };
         let stream =
             Proxy::new_owned(conn.clone(), SC_NAME, stream_path.clone(), SC_STREAM).await?;
         let mut added = stream.receive_signal("PipeWireStreamAdded").await?;

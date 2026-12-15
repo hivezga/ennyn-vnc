@@ -1,6 +1,8 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
 // Ennyn-vnc: the session ends when the frame source reports `ended`.
+// Ennyn-vnc: the cursor source is polled each tick, so its image can change.
+// Ennyn-vnc: an empty clipboard is never sent as ServerCutText (Screen Sharing hangs up).
 // Ennyn-vnc: a clipboard request flagged 1 is answered with the offered types only; the
 // data follows when the viewer asks with flags 0 (found with Screen Sharing 6.1).
 // Ennyn-vnc: the frame source is created after login, not at connect, and the handshake
@@ -53,11 +55,36 @@ pub async fn run(mut stream: TcpStream, cfg: Arc<Config>, id: SessionId) -> Resu
     set_keepalive(&stream);
     let peer = stream.peer_addr()?;
     let cmds = cfg.server_cmds(canonical_ip(peer.ip()));
-    let Some(login) = handshake::authenticate_with(&mut stream, &cfg.auth, &cfg.pending).await?
+    let gate = cfg.approvals.as_ref().map(|a| handshake::Gate {
+        approvals: a.clone(),
+        peer: Some(canonical_ip(peer.ip())),
+    });
+    let Some(login) =
+        handshake::authenticate_with(&mut stream, &cfg.auth, &cfg.pending, gate.as_ref()).await?
     else {
         return Ok(());
     };
-    let source = blocking(|| (cfg.frame_source)()).context("creating frame source")?;
+    let view_only = cfg.view_only || login.view_only;
+    let (output_gen, source, mut cursor, input) = {
+        // Capture, cursor and input are made together, one session at a time: backends pair
+        // the input and cursor with the newest capture, which another session must not
+        // replace in between.
+        let _turn = cfg.setup_lock.lock().await;
+        let output_gen = cfg
+            .output_generation
+            .as_ref()
+            .map_or(0, |g| g.load(std::sync::atomic::Ordering::SeqCst));
+        let source = blocking(|| (cfg.frame_source)()).context("creating frame source")?;
+        let (w, h) = source.size();
+        let cursor: Box<dyn CursorSource> = blocking(|| (cfg.cursor_source)());
+        let input: Box<dyn InputSink> = match &cfg.input {
+            Some(make) if !view_only => {
+                blocking(|| make(w as u32, h as u32)).context("creating input sink")?
+            }
+            _ => Box::new(LoggingSink),
+        };
+        (output_gen, source, cursor, input)
+    };
     let (w, h) = source.size();
     let client_flags =
         handshake::init(&mut stream, w, h, &PixelFormat::NATIVE, &cfg.name, &cmds).await?;
@@ -68,18 +95,19 @@ pub async fn run(mut stream: TcpStream, cfg: Arc<Config>, id: SessionId) -> Resu
     };
     info!(user = %hs.username, flags = format_args!("{:#04x}", hs.client_flags), ?cmds, "session started");
 
+    let member = cfg.viewers.join(id, peer, &hs.username);
     let (rd, wr) = stream.into_split();
     let (tx, mut rx) = mpsc::channel(256);
     let keys: StreamKeys = Arc::default();
     tokio::spawn(reader(rd, tx, keys.clone()));
 
-    let cursor: Box<dyn CursorSource> = blocking(|| (cfg.cursor_source)());
-    let input: Box<dyn InputSink> = match &cfg.input {
-        Some(make) => blocking(|| make(w as u32, h as u32)).context("creating input sink")?,
-        None => Box::new(LoggingSink),
-    };
+    if view_only {
+        info!("view-only: the viewer's keys, pointer and clipboard are ignored");
+    }
     let mut s = Session {
         input_stats: InputStats::default(),
+        output_gen,
+        view_only,
         id,
         shared_clipboard: false,
         clipboard_serial: 0,
@@ -124,6 +152,10 @@ pub async fn run(mut stream: TcpStream, cfg: Arc<Config>, id: SessionId) -> Resu
     let result = async {
         loop {
             tokio::select! {
+                _ = member.kicked.notified() => {
+                    info!("disconnected on request");
+                    return Ok(());
+                }
                 msg = rx.recv() => match msg {
                     Some(Ok(m)) => s.handle(m).await?,
                     Some(Err(e)) if is_eof(&e) => {
@@ -133,7 +165,13 @@ pub async fn run(mut stream: TcpStream, cfg: Arc<Config>, id: SessionId) -> Resu
                     Some(Err(e)) => return Err(e.context("reading client message")),
                     None => return Ok(()),
                 },
-                _ = tick.tick() => s.tick(cursor.as_ref()).await?,
+                _ = tick.tick() => {
+                    if let Some(new_cursor) = s.follow_output_switch().await {
+                        cursor = new_cursor;
+                    }
+                    cursor.poll();
+                    s.tick(cursor.as_ref()).await?
+                }
             }
         }
     }
@@ -214,6 +252,10 @@ struct CaptureSizeMismatch {
 
 struct Session {
     input_stats: InputStats,
+    /// The shared-monitor generation this session's capture belongs to.
+    output_gen: u64,
+    /// Keys, pointer and clipboard from the viewer are ignored.
+    view_only: bool,
     id: SessionId,
     /// The viewer turned on "Use Shared Clipboard" (msg 21 cmd 1).
     shared_clipboard: bool,
@@ -366,7 +408,9 @@ impl Session {
             ClientMessage::ClientCutText(text) => {
                 let text = String::from_utf8_lossy(&text).into_owned();
                 info!(len = text.len(), "ClientCutText");
-                if let Some(cb) = &self.cfg.clipboard {
+                if self.view_only {
+                    debug!("view-only: the viewer's clipboard is not taken");
+                } else if let Some(cb) = &self.cfg.clipboard {
                     self.clip.from_client(cb.as_ref(), text);
                 }
             }
@@ -475,6 +519,52 @@ impl Session {
         Ok(())
     }
 
+    /// When the shared monitor changed, recreates the frame source, input and cursor for the
+    /// new one; returns the new cursor. On failure the session keeps the old monitor.
+    async fn follow_output_switch(&mut self) -> Option<Box<dyn CursorSource>> {
+        let current = self
+            .cfg
+            .output_generation
+            .as_ref()?
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if current == self.output_gen || self.media_active {
+            return None;
+        }
+        self.output_gen = current;
+        let cfg = self.cfg.clone();
+        let _turn = cfg.setup_lock.lock().await;
+        let source = match blocking(|| (cfg.frame_source)()) {
+            Ok(s) => s,
+            Err(e) => {
+                warn!("staying on the current monitor: {e:#}");
+                return None;
+            }
+        };
+        input_result("release", self.input.release_all());
+        let (w, h) = source.size();
+        self.source = source;
+        if let Some(make) = cfg.input.as_ref().filter(|_| !self.view_only) {
+            match blocking(|| make(w as u32, h as u32)) {
+                Ok(i) => self.input = i,
+                Err(e) => {
+                    // The old input still targets the old monitor; drop it rather than
+                    // click somewhere the viewer cannot see.
+                    self.input = Box::new(LoggingSink);
+                    warn!("input stays off after the monitor switch: {e:#}");
+                }
+            }
+        }
+        // The whole picture is new; send it in full at its new size.
+        let full = (0, 0, w, h);
+        self.pending = Some(full);
+        info!(
+            width = w,
+            height = h,
+            "switched to the newly shared monitor"
+        );
+        Some(blocking(|| (cfg.cursor_source)()))
+    }
+
     async fn tick(&mut self, cursor: &dyn CursorSource) -> Result<()> {
         self.log_input_stats();
         self.check_media().await?;
@@ -489,6 +579,9 @@ impl Session {
         if let Some(cb) = self.cfg.clipboard.clone()
             && let Some(text) = self.clip.pending(cb.as_ref())
             && !self.shared_clipboard
+            // Screen Sharing 6.1 drops the connection on an empty ServerCutText (seen with
+            // KDE, whose clipboard can hold empty text at login).
+            && !text.is_empty()
         {
             self.out
                 .send(&pseudo::server_cut_text(text.as_bytes()))
@@ -1121,6 +1214,10 @@ impl Session {
         let Some(cb) = self.cfg.clipboard_backend.clone() else {
             return;
         };
+        if self.view_only {
+            debug!("view-only: the viewer's pasteboard is not taken");
+            return;
+        }
         let result = match clip_proto::decode_viewer_send(flags, uncompressed_len, data) {
             Ok(clip_proto::ViewerPasteboard::Data(content)) => {
                 info!(types = ?content.summary(), "viewer pasteboard data");
@@ -1360,6 +1457,68 @@ mod tests {
             .unwrap()
             .unwrap();
         b
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn empty_clipboard_is_not_sent() {
+        use crate::clipboard::{ClipContent, MemoryBackend, TextBridge};
+        let backend = Arc::new(MemoryBackend::default());
+        let mut cfg = test_config();
+        cfg.clipboard_backend = Some(backend.clone());
+        cfg.clipboard = Some(Arc::new(TextBridge::new(backend.clone())));
+        let (mut client, _server) = start(cfg).await.unwrap();
+        // As KDE does at login: the clipboard changes to empty text. Several ticks pass.
+        backend.copy(ClipContent::text(""));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        backend.copy(ClipContent::text("next"));
+        assert_eq!(read_msg(&mut client, 8).await, [3, 0, 0, 0, 0, 0, 0, 4]);
+        assert_eq!(read_msg(&mut client, 4).await, b"next");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn clipboard_images_both_ways() {
+        use crate::clipboard::{ClipContent, MemoryBackend, TextBridge, mime, pack};
+        // Not a real PNG: the server passes image bytes through untouched.
+        let linux_png = b"\x89PNG\r\n\x1a\nlinux".to_vec();
+        let mac_png = b"\x89PNG\r\n\x1a\nmac".to_vec();
+        let backend = Arc::new(MemoryBackend::default());
+        let mut cfg = test_config();
+        cfg.clipboard_backend = Some(backend.clone());
+        cfg.clipboard = Some(Arc::new(TextBridge::new(backend.clone())));
+        let (mut client, server) = start(cfg).await.unwrap();
+
+        client.write_all(&[21, 0, 0, 1, 0, 0, 0, 0]).await.unwrap();
+        backend.copy(ClipContent(vec![(mime::PNG.into(), linux_png.clone())]));
+        assert_eq!(read_msg(&mut client, 8).await, [20, 0, 0, 4, 0, 1, 0, 2]);
+        client.write_all(&[11, 0, 0, 0, 0, 0, 0, 0]).await.unwrap();
+        let hdr = read_msg(&mut client, 16).await;
+        assert_eq!(hdr[0], 31);
+        let raw_len = u32::from_be_bytes(hdr[8..12].try_into().unwrap()) as usize;
+        let z = read_msg(
+            &mut client,
+            u32::from_be_bytes(hdr[12..16].try_into().unwrap()) as usize,
+        )
+        .await;
+        let items = pack::unpack(&pack::decompress(&z, raw_len).unwrap()).unwrap();
+        let png = items[0]
+            .iter()
+            .find(|f| f.uti == "public.png")
+            .expect("a PNG flavor");
+        assert_eq!(png.data, linux_png);
+
+        let mac = ClipContent(vec![(mime::PNG.into(), mac_png.clone())]);
+        let mut send = crate::clipboard::proto::server_clipboard_data(0, &mac);
+        send[2] = 0;
+        client.write_all(&send).await.unwrap();
+        wait_until("image pasteboard data", || {
+            backend
+                .paste()
+                .and_then(|c| c.get(mime::PNG).map(<[u8]>::to_vec))
+                == Some(mac_png.clone())
+        })
+        .await;
+        drop(client);
+        server.await.unwrap().unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

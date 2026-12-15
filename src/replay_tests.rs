@@ -597,7 +597,8 @@ async fn live_server() {
         .expect("server kept the connection open")
         .unwrap();
     eprintln!("server sent {sent} bytes");
-    assert!(sent > 50_000, "only {sent} bytes from the server");
+    // A plain screen (a headless compositor with one terminal) compresses to ~25 KB.
+    assert!(sent > 10_000, "only {sent} bytes from the server");
 }
 
 /// The clipboard half of `live_server`: sends ENNYN_LIVE_COPY (default `from mac`) as the

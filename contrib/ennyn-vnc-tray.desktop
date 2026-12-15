@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ennyn-vnc tray icon
+Comment=Shows ennyn-vnc's status and viewers in the tray
+Exec=ennyn-vnc-tray
+Icon=io.github.hivezga.EnnynVnc
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=5

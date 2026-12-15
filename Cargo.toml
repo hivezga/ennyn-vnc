@@ -6,7 +6,29 @@ license = "Apache-2.0"
 rust-version = "1.89"
 repository = "https://github.com/hivezga/ennyn-vnc"
 readme = "README.md"
-description = "Lets the Mac's built-in Screen Sharing app control a Wayland desktop through an SSH tunnel"
+description = "Lets the Mac's built-in Screen Sharing app control a Wayland desktop"
+
+[package.metadata.deb]
+maintainer = "hivezga <66438234+hivezga@users.noreply.github.com>"
+section = "net"
+priority = "optional"
+depends = "$auto"
+recommends = "avahi-daemon"
+extended-description = """\
+Ennyn-vnc lets the Screen Sharing app built into macOS see and control a Wayland Linux \
+desktop (Hyprland, GNOME or KDE Plasma), with nothing installed on the Mac. Connect \
+through its own SSH listener, or directly on a trusted network or VPN, where it shows up \
+in the Mac Finder. Run `ennyn-vnc setup` once per user."""
+assets = [
+    ["target/release/ennyn-vnc", "usr/bin/", "755"],
+    ["target/release/ennyn-vnc-tray", "usr/bin/", "755"],
+    ["contrib/packaging/ennyn-vnc.service", "usr/lib/systemd/user/", "644"],
+    ["contrib/io.github.hivezga.EnnynVnc.desktop", "usr/share/applications/", "644"],
+    ["contrib/ennyn-vnc-tray.desktop", "usr/share/ennyn-vnc/", "644"],
+    ["contrib/icons/io.github.hivezga.EnnynVnc.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["README.md", "usr/share/doc/ennyn-vnc/", "644"],
+    ["NOTICE", "usr/share/doc/ennyn-vnc/", "644"],
+]
 
 [dependencies]
 aes = "0.9.3"
@@ -43,9 +65,29 @@ zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] 
 futures-util = { version = "0.3", default-features = false }
 wayland-scanner = "0.31"
 wayland-backend = "0.3"
+toml_edit = "0.25"
+gtk = { version = "0.11", package = "gtk4", optional = true }
+adw = { version = "0.9", package = "libadwaita", features = ["v1_5"], optional = true }
+ksni = { version = "0.3", features = ["blocking"], optional = true }
+async-channel = { version = "2", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1.53.3", features = ["test-util", "process"] }
 
 [profile.release]
 strip = true
+
+[features]
+default = ["tray"]
+# The tray icon and settings window (`ennyn-vnc-tray`); needs GTK 4 and libadwaita. The
+# server binary does not use them.
+tray = ["dep:gtk", "dep:adw", "dep:ksni", "dep:async-channel"]
+
+[[bin]]
+name = "ennyn-vnc"
+path = "src/main.rs"
+
+[[bin]]
+name = "ennyn-vnc-tray"
+path = "src/bin/ennyn-vnc-tray/main.rs"
+required-features = ["tray"]

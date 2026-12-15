@@ -35,8 +35,8 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang cmake libclang-dev libgbm-dev \
-            libpipewire-0.3-dev pkg-config
+          sudo apt-get install -y --no-install-recommends clang cmake libadwaita-1-dev \
+            libclang-dev libgbm-dev libgtk-4-dev libpipewire-0.3-dev pkg-config
       - name: Install Rust
         run: |
           command -v rustup >/dev/null || {
@@ -51,16 +51,23 @@ jobs:
         run: |
           name="ennyn-vnc-$GITHUB_REF_NAME-${{ matrix.arch }}-linux"
           mkdir "$name"
-          cp target/release/ennyn-vnc README.md LICENSE NOTICE "$name/"
+          cp target/release/ennyn-vnc target/release/ennyn-vnc-tray README.md LICENSE NOTICE "$name/"
           cp -r contrib docs "$name/"
           tar -czf "$name.tar.gz" "$name"
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - name: Debian package
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb --no-build --output .
+          for f in ennyn-vnc_*.deb; do sha256sum "$f" > "$f.sha256"; done
       - uses: actions/upload-artifact@v7
         with:
           name: ennyn-vnc-${{ matrix.arch }}
           path: |
             ennyn-vnc-*.tar.gz
             ennyn-vnc-*.tar.gz.sha256
+            ennyn-vnc_*.deb
+            ennyn-vnc_*.deb.sha256
           if-no-files-found: error
 
   publish:
@@ -79,4 +86,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
-            ennyn-vnc-*.tar.gz ennyn-vnc-*.tar.gz.sha256
+            ennyn-vnc-*.tar.gz ennyn-vnc-*.tar.gz.sha256 ennyn-vnc_*.deb ennyn-vnc_*.deb.sha256

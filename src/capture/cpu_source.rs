@@ -1,6 +1,7 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
 // - `copy_frame` is crate-visible, for the PipeWire frame source.
+// - ENNYN_CAPTURE forces a capture protocol.
 
 //! CPU frames for Standard (non-HP) mode. Uses system memory for linear offers and GBM
 //! for tiled offers. Converts to `source::Frame` pixels while finding changed rows.
@@ -121,11 +122,18 @@ impl CaptureSource {
 }
 
 fn open(output: Option<&str>) -> Result<Capturer> {
+    // ENNYN_CAPTURE=wlr or =ext forces one capture protocol, for troubleshooting a
+    // compositor whose other one misbehaves.
+    let protocol = match std::env::var("ENNYN_CAPTURE").as_deref() {
+        Ok("wlr") => Some(super::Protocol::WlrScreencopy),
+        Ok("ext") => Some(super::Protocol::ExtImageCopyCapture),
+        _ => None,
+    };
     Capturer::with_options(
         output,
         CaptureOptions {
             memory: Memory::System,
-            ..Default::default()
+            protocol,
         },
     )
 }

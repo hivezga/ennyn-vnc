@@ -93,8 +93,18 @@ focus per monitor, so its primary monitor stands in). Each desktop is reached th
 own remote-desktop tool reaches it, so no portal dialog is involved.
 
 The capture leaves the desktop's cursor out and Screen Sharing hides the Mac's own cursor
-over the picture, so on every desktop the server sends the cursor theme's arrow as a cursor
-image (`src/cursor.rs`) and the viewer draws it at the pointer.
+over the picture, so the server sends a cursor image and the viewer draws it at its own
+mouse position. Each backend keeps a `CursorCell` with the desktop's latest cursor; every
+session's `LiveCursor` picks it up each tick and sends it when it changes, starting from the
+cursor theme's arrow (`src/cursor.rs`).
+
+- GNOME and KDE send the cursor as PipeWire buffer metadata (`SPA_META_Cursor`) beside the
+  picture. The metadata size is asked for as a range: Mutter offers room for 384x384 and
+  KWin for 256x256, and a fixed request that matches neither gets no metadata at all.
+- Hyprland is asked through an ext-image-copy-capture-v1 pointer cursor session
+  (`backend/ext_cursor.rs`). Hyprland 0.57 fills it only for cursors a program supplies as
+  a surface; the cursors it draws itself by name (cursor-shape-v1, what most programs use)
+  come back fully transparent and are dropped, so the arrow stays.
 
 ### Hyprland (`backend/hyprland.rs`)
 
@@ -115,7 +125,7 @@ caller, so they need no setup.
 
 - Monitors: `org.gnome.Mutter.DisplayConfig.GetCurrentState`.
 - Capture: per logged-in viewer, an `org.gnome.Mutter.RemoteDesktop` session with a linked
-  `org.gnome.Mutter.ScreenCast` stream of the monitor (cursor hidden). Frames arrive over
+  `org.gnome.Mutter.ScreenCast` stream of the monitor (cursor as metadata). Frames arrive over
   PipeWire (`backend/pipewire.rs`) in shared memory, BGRx.
 - Input: `Notify*` calls on that session. Stream coordinates equal framebuffer pixels.
 - Clipboard: the session's `EnableClipboard`, `SetSelection`, `SelectionRead`,
@@ -133,8 +143,8 @@ KWin's own Wayland protocols, the ones krfb uses.
 
 - Monitors: `wl_output` and `xdg-output`; KWin's `activeOutputName` (D-Bus) stands in for
   the focused monitor.
-- Capture: `zkde_screencast_unstable_v1` `stream_output` (cursor hidden), then PipeWire as
-  on GNOME.
+- Capture: `zkde_screencast_unstable_v1` `stream_output` (cursor as metadata), then
+  PipeWire as on GNOME.
 - Input: `org_kde_kwin_fake_input`. Pointer positions are mapped into KWin's logical
   coordinates through the monitor's position and scale.
 - Clipboard: `ext_data_control_v1`, the same code as on Hyprland.
@@ -165,6 +175,16 @@ layout must match the Mac's, as `[keyboard]` must on Hyprland.
 | `src/backend/pipewire.rs` | frames from a PipeWire screen-cast stream |
 | `src/input/desktop.rs` | key and pointer mapping for desktops that inject input themselves |
 | `src/launcher.rs` | the Mac `.command` script |
+| `src/backend/ext_cursor.rs` | the cursor through an ext-image-copy-capture cursor session |
+| `src/backend/wlroots.rs` | Sway and niri: monitors through `swaymsg` and `niri msg` |
+| `src/backend/virtual_output.rs` | headless outputs for `virtual_display` on Hyprland and Sway |
+| `src/control.rs` | the control socket: status, monitor switch, disconnect, approvals |
+| `src/viewers.rs` | connected viewers, for status and disconnecting |
+| `src/approval.rs` | `approve = true`: the notification and the waiting logins |
+| `src/config_edit.rs` | changing `config.toml` while keeping its comments |
+| `src/setup.rs` | `ennyn-vnc setup` |
+| `src/unattended.rs` | `lock_on_start` and automatic-login hints |
+| `src/bin/ennyn-vnc-tray/` | the tray icon and the GTK settings window |
 | `src/bonjour.rs` | the Bonjour record for a direct `rfb_listen` address, through Avahi |
 
 ## Tests

@@ -61,8 +61,8 @@ use proto::screencast::zkde_screencast_stream_unstable_v1::{
 use proto::screencast::zkde_screencast_unstable_v1::ZkdeScreencastUnstableV1;
 
 const KWIN_NAME: &str = "org.kde.KWin";
-/// `zkde_screencast_unstable_v1` pointer mode: leave the cursor out of the stream.
-const POINTER_HIDDEN: u32 = 1;
+/// `zkde_screencast_unstable_v1` pointer mode: the cursor image as stream metadata.
+const POINTER_METADATA: u32 = 4;
 /// How long KWin has to create the PipeWire stream.
 const STREAM_TIMEOUT: Duration = Duration::from_secs(5);
 /// Wheel distance per notch, in the units KWin's own wheel events use.
@@ -317,18 +317,30 @@ pub fn monitors() -> Result<Vec<Monitor>> {
         .collect())
 }
 
-/// Opens screencast streams and input for one monitor.
+/// Opens screencast streams and input for the selected monitor.
 #[derive(Clone)]
 pub struct Kde {
-    monitor: Monitor,
+    selection: std::sync::Arc<super::Selection>,
 }
 
 impl Kde {
-    pub fn new(monitor: Monitor) -> Self {
-        Self { monitor }
+    pub fn new(selection: std::sync::Arc<super::Selection>) -> Self {
+        Self { selection }
     }
 
-    pub fn frames(&self) -> Result<Box<dyn FrameSource>> {
+    pub fn frames(
+        &self,
+        cursor: std::sync::Arc<super::CursorCell>,
+    ) -> Result<Box<dyn FrameSource>> {
+        let virtual_size = self.selection.virtual_size();
+        let before = match virtual_size {
+            Some(_) => monitors()?.into_iter().map(|m| m.name).collect(),
+            None => Vec::new(),
+        };
+        let mut monitor = match virtual_size {
+            Some((w, h)) => super::Monitor::virtual_display(w, h),
+            None => self.selection.resolve()?,
+        };
         let mut s = Session::open()?;
         let qh = s.queue.handle();
         let sc: ZkdeScreencastUnstableV1 = s.globals.bind(&qh, 1..=5, ()).map_err(|_| {
@@ -338,11 +350,29 @@ impl Kde {
                  (log out and back in once)"
             )
         })?;
-        let output = s
-            .find(&self.monitor.name)
-            .with_context(|| format!("no output named {}", self.monitor.name))?
-            .clone();
-        let stream = sc.stream_output(&output, POINTER_HIDDEN, &qh, ());
+        let stream = match virtual_size {
+            Some((w, h)) => {
+                if sc.version() < 2 {
+                    bail!("this KWin cannot create virtual displays (screencast version 1)");
+                }
+                sc.stream_virtual_output(
+                    "Ennyn-vnc".into(),
+                    w as i32,
+                    h as i32,
+                    1.0,
+                    POINTER_METADATA,
+                    &qh,
+                    (),
+                )
+            }
+            None => {
+                let output = s
+                    .find(&monitor.name)
+                    .with_context(|| format!("no output named {}", monitor.name))?
+                    .clone();
+                sc.stream_output(&output, POINTER_METADATA, &qh, ())
+            }
+        };
         let deadline = Instant::now() + STREAM_TIMEOUT;
         let node = loop {
             s.queue.roundtrip(&mut s.state)?;
@@ -353,7 +383,14 @@ impl Kde {
                 None => std::thread::sleep(Duration::from_millis(20)),
             }
         };
-        info!(output = %self.monitor.name, node, "KWin screencast started");
+        if virtual_size.is_some() {
+            // Input goes to the new output's place in the layout.
+            if let Some(m) = monitors()?.into_iter().find(|m| !before.contains(&m.name)) {
+                monitor = m;
+            }
+            self.selection.set_resolved(monitor.clone());
+        }
+        info!(output = %monitor.name, node, "KWin screencast started");
         let keep = KwinStream {
             conn: s.conn,
             stream,
@@ -363,6 +400,8 @@ impl Kde {
         Ok(Box::new(super::pipewire::PwFrames::new(
             node,
             Box::new(keep),
+            cursor,
+            None,
         )?))
     }
 
@@ -388,8 +427,8 @@ impl Kde {
                 "this KWin cannot type characters by keysym; only keys with a fixed position work"
             );
         }
-        info!(output = %self.monitor.name, width, height, "input injection enabled");
-        let m = &self.monitor;
+        let m = &self.selection.resolved()?;
+        info!(output = %m.name, width, height, "input injection enabled");
         let inj = FakeInput {
             conn: s.conn,
             fi,

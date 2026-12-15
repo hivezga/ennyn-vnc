@@ -10,7 +10,7 @@ use ennyn_vnc::config::{self, Settings};
 use ennyn_vnc::input::KeyboardConfig;
 use ennyn_vnc::passwd::PasswordFile;
 use ennyn_vnc::rfb::{self, AuthConfig};
-use ennyn_vnc::{backend, bonjour, launcher, ssh};
+use ennyn_vnc::{backend, bonjour, control, launcher, ssh};
 
 /// Share this Wayland desktop with the Mac's Screen Sharing app, through an SSH tunnel or
 /// directly on a LAN or VPN.
@@ -56,6 +56,48 @@ enum Command {
     },
     /// Show what `serve` would use: files, monitor, keys.
     Check,
+    /// Set up this machine: password, how the Mac connects, a service that starts with the
+    /// desktop session, the tray icon, and the firewall command to run. Asks before each
+    /// change outside ~/.config/ennyn-vnc.
+    Setup {
+        /// Allow direct vnc:// connections on the local network or VPN.
+        #[arg(long, conflicts_with = "no_direct")]
+        direct: bool,
+        /// Only connections through SSH.
+        #[arg(long)]
+        no_direct: bool,
+        /// A Mac's SSH public key file (such as id_ed25519.pub) to authorize.
+        #[arg(long, value_name = "FILE")]
+        key: Option<PathBuf>,
+        /// Do not install or start the systemd user service.
+        #[arg(long)]
+        no_service: bool,
+        /// Do not install the tray icon's autostart and launcher entries.
+        #[arg(long)]
+        no_tray: bool,
+        /// Take the defaults instead of asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Show the running server's monitors, shared monitor and connected viewers.
+    Status,
+    /// Switch the running server to another monitor, for new and connected viewers.
+    /// `auto` means the focused one at each new connection. Not saved in config.toml.
+    Output {
+        /// Monitor name from `ennyn-vnc status`, or `auto`.
+        name: String,
+    },
+    /// Disconnect every viewer, or the one with this id from `ennyn-vnc status`.
+    Disconnect { id: Option<u64> },
+    /// Let a waiting viewer in (with `approve = true`); the id is in `ennyn-vnc status`.
+    Approve {
+        id: u64,
+        /// Let it watch only.
+        #[arg(long)]
+        view_only: bool,
+    },
+    /// Turn a waiting viewer away.
+    Deny { id: u64 },
 }
 
 fn main() -> Result<()> {
@@ -83,7 +125,110 @@ fn main() -> Result<()> {
             output,
         } => write_launcher(&dir, &host, ssh_key.as_deref(), output),
         Command::Check => check(&dir),
+        Command::Status => status(&dir),
+        Command::Setup {
+            direct,
+            no_direct,
+            key,
+            no_service,
+            no_tray,
+            yes,
+        } => ennyn_vnc::setup::run(
+            &dir,
+            ennyn_vnc::setup::Options {
+                direct: (direct || no_direct).then_some(direct),
+                key,
+                service: !no_service,
+                tray: !no_tray,
+                yes,
+            },
+        ),
+        Command::Output { name } => {
+            let name = (name != "auto").then_some(name);
+            match control::request(&dir, &control::Request::SetOutput { name })? {
+                control::Reply::Output(o) => {
+                    println!("Sharing {o}.");
+                    Ok(())
+                }
+                other => reply_error(other),
+            }
+        }
+        Command::Approve { id, view_only } => {
+            let answer = if view_only {
+                ennyn_vnc::approval::Answer::ViewOnly
+            } else {
+                ennyn_vnc::approval::Answer::Control
+            };
+            answer_request(&dir, id, answer)
+        }
+        Command::Deny { id } => answer_request(&dir, id, ennyn_vnc::approval::Answer::Deny),
+        Command::Disconnect { id } => {
+            match control::request(&dir, &control::Request::Disconnect { id })? {
+                control::Reply::Disconnected(n) => {
+                    println!("Disconnected {n} viewer(s).");
+                    Ok(())
+                }
+                other => reply_error(other),
+            }
+        }
     }
+}
+
+fn answer_request(dir: &Path, id: u64, answer: ennyn_vnc::approval::Answer) -> Result<()> {
+    match control::request(dir, &control::Request::Answer { id, answer })? {
+        control::Reply::Answered(true) => {
+            println!("Done.");
+            Ok(())
+        }
+        control::Reply::Answered(false) => bail!("no viewer {id} is waiting"),
+        other => reply_error(other),
+    }
+}
+
+fn reply_error(reply: control::Reply) -> Result<()> {
+    match reply {
+        control::Reply::Error(e) => bail!("{e}"),
+        other => bail!("unexpected reply: {other:?}"),
+    }
+}
+
+fn status(dir: &Path) -> Result<()> {
+    let s = match control::request(dir, &control::Request::Status)? {
+        control::Reply::Status(s) => s,
+        other => return reply_error(other),
+    };
+    println!("ennyn-vnc {} running", s.version);
+    match &s.desktop {
+        Some(d) => println!("desktop   {d}"),
+        None => println!("desktop   (test pattern)"),
+    }
+    println!(
+        "output    {}",
+        s.output
+            .as_deref()
+            .unwrap_or("auto (the focused monitor at each connection)")
+    );
+    for m in &s.monitors {
+        let focus = if m.focused { "  (focused)" } else { "" };
+        println!("monitor   {} {}x{}{focus}", m.name, m.width, m.height);
+    }
+    for p in &s.waiting {
+        println!(
+            "waiting   #{} {} from {}: `ennyn-vnc approve {}` or `ennyn-vnc deny {}`",
+            p.id, p.user, p.peer, p.id, p.id
+        );
+    }
+    if s.viewers.is_empty() {
+        println!("viewers   none");
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    for v in &s.viewers {
+        let mins = now.saturating_sub(v.since) / 60;
+        println!("viewer    #{} {} from {}, {mins} min", v.id, v.user, v.peer);
+    }
+    Ok(())
 }
 
 fn passwd(dir: &Path, user: Option<String>) -> Result<()> {
@@ -137,30 +282,44 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
     };
     let name = settings.name.clone().unwrap_or_else(config::host_name);
     let mut cfg = rfb::Config::new(name.clone(), 1920, 1080, auth);
+    cfg.stream_encryption = settings.encrypt;
+    cfg.view_only = settings.view_only;
+    let approvals = Arc::new(ennyn_vnc::approval::Approvals::with_notifications());
+    if settings.approve {
+        cfg.approvals = Some(approvals.clone());
+    }
+    let mut selection = None;
     if !test_pattern {
         let desktop = backend::detect(settings.desktop)?;
-        let monitors = backend::monitors(desktop)?;
-        let output = backend::pick_output(settings.output.as_deref(), &monitors)?;
-        let monitor = monitors
-            .iter()
-            .find(|m| m.name == output)
-            .expect("pick_output returns a listed monitor")
-            .clone();
+        let virtual_size = settings
+            .virtual_display
+            .as_deref()
+            .map(backend::virtual_output::parse_size)
+            .transpose()?;
+        let sel = backend::Selection::new(desktop, settings.output.clone(), virtual_size);
+        let monitor = sel.resolve()?;
         info!(%desktop, output = %monitor.name, "sharing");
+        if settings.lock_on_start
+            && let Err(e) = ennyn_vnc::unattended::lock_once(desktop)
+        {
+            warn!("{e:#}");
+        }
+        if settings.output.is_none() && backend::monitors(desktop)?.len() > 1 {
+            info!(
+                "several monitors: each viewer gets the focused one when it connects; \
+                 set `output` in config.toml, or run `ennyn-vnc output NAME`, to choose"
+            );
+        }
         let keyboard = KeyboardConfig {
             layout: settings.keyboard.layout.clone(),
             variant: settings.keyboard.variant.clone(),
             ..KeyboardConfig::default()
         };
-        let b = backend::open(
-            desktop,
-            &monitor,
-            keyboard,
-            settings.input,
-            settings.clipboard,
-        )?;
+        let b = backend::open(sel.clone(), keyboard, settings.input, settings.clipboard)?;
+        cfg.output_generation = Some(sel.generation());
+        selection = Some(sel);
         cfg.frame_source = b.frame_source;
-        cfg.cursor_source = backend::cursor_factory(monitor.scale);
+        cfg.cursor_source = b.cursor;
         cfg.input = b.input;
         if let Some(cb) = b.clipboard {
             cfg.clipboard = Some(Arc::new(ennyn_vnc::clipboard::TextBridge::new(cb.clone())));
@@ -168,6 +327,15 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
         }
     }
 
+    let control_path = match control::socket_path(dir) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            warn!(
+                "no control socket ({e:#}); `ennyn-vnc status` and the tray cannot reach this server"
+            );
+            None
+        }
+    };
     let rfb_addr = SocketAddr::from(([127, 0, 0, 1], settings.rfb_port));
     for addr in &settings.rfb_listen {
         warn!(
@@ -216,13 +384,37 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
                 // Dropped with the runtime at exit; Avahi withdraws the record then.
                 tokio::spawn(bonjour::advertise(name, port, targets));
             }
+            let control_server = control::Server {
+                selection,
+                viewers: cfg.viewers.clone(),
+                approvals,
+            };
+            let control_stop = stopped(stop_rx.clone());
+            // The socket is a convenience: only another server with this config directory
+            // (which would also clash on the ports) stops this one.
+            let control = async move {
+                let Some(path) = control_path else {
+                    return Ok(());
+                };
+                match control_server.run(path, control_stop).await {
+                    Err(e) if e.downcast_ref::<control::AlreadyRunning>().is_some() => Err(e),
+                    Err(e) => {
+                        warn!("control socket: {e:#}");
+                        Ok(())
+                    }
+                    Ok(()) => Ok(()),
+                }
+            };
             let rfb_task = rfb::serve_on(listeners, Arc::new(cfg), stopped(stop_rx.clone()));
-            // try_join: if either listener fails (a port already taken, say), stop the
-            // other too, so the failure is reported and a service manager can restart us.
-            match ssh_server {
-                Some(s) => tokio::try_join!(rfb_task, s.run(stopped(stop_rx))).map(|_| ()),
-                None => rfb_task.await,
-            }
+            let ssh_task = async {
+                match ssh_server {
+                    Some(s) => s.run(stopped(stop_rx)).await,
+                    None => Ok(()),
+                }
+            };
+            // try_join: if one part fails (a port already taken, say), stop the others too,
+            // so the failure is reported and a service manager can restart us.
+            tokio::try_join!(rfb_task, ssh_task, control).map(|_| ())
         })
 }
 

@@ -1,5 +1,7 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// Ennyn-vnc: `Allocator::shm_only` for machines without a GPU render node (VMs, headless
+// compositors); every capture then goes through wl_shm.
 
 use std::fs::{File, OpenOptions};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -127,7 +129,8 @@ pub(super) fn allocation_path(memory: Memory, modifiers: &[u64]) -> AllocationPa
 
 pub struct Allocator {
     node: PathBuf,
-    gbm: Device<Arc<File>>,
+    /// `None` without a usable render node: wl_shm only.
+    gbm: Option<Device<Arc<File>>>,
     pub memory: Memory,
     udmabuf: Option<File>,
     /// GBM on this node couldn't map a capture buffer for CPU reads.
@@ -143,12 +146,24 @@ impl Allocator {
             .open(&node)
             .with_context(|| format!("open {}", node.display()))?;
         Ok(Self {
-            gbm: Device::new(Arc::new(file))?,
+            gbm: Some(Device::new(Arc::new(file))?),
             node,
             memory: Memory::Gpu,
             udmabuf: None,
             gbm_map_failed: false,
         })
+    }
+
+    /// For a machine with no render node: capture can only go through wl_shm, which the
+    /// same flag as a failed GBM map selects.
+    pub fn shm_only() -> Self {
+        Self {
+            node: PathBuf::new(),
+            gbm: None,
+            memory: Memory::Gpu,
+            udmabuf: None,
+            gbm_map_failed: true,
+        }
     }
 
     /// virtio-gpu (virgl) leaves captured dmabufs empty, so capture goes through wl_shm.
@@ -221,19 +236,22 @@ impl Allocator {
         }
         let format = Format::try_from(fourcc).context("unknown fourcc")?;
         let flags = BufferObjectFlags::RENDERING;
+        let gbm = self
+            .gbm
+            .as_ref()
+            .context("no GPU render node for capture buffers")?;
         let bo = match path {
-            AllocationPath::GbmExplicit(modifiers) => {
-                self.gbm.create_buffer_object_with_modifiers2::<()>(
+            AllocationPath::GbmExplicit(modifiers) => gbm
+                .create_buffer_object_with_modifiers2::<()>(
                     width,
                     height,
                     format,
                     modifiers.into_iter().map(Modifier::from),
                     flags,
-                )?
+                )?,
+            AllocationPath::GbmImplicit => {
+                gbm.create_buffer_object::<()>(width, height, format, flags)?
             }
-            AllocationPath::GbmImplicit => self
-                .gbm
-                .create_buffer_object::<()>(width, height, format, flags)?,
             AllocationPath::Udmabuf => unreachable!(),
         };
         // Nonlinear CPU reads go through gbm_bo_map. Check that it works now, before any
@@ -260,7 +278,7 @@ impl Allocator {
             planes,
             gbm: Some(GbmBuffer {
                 bo: Mutex::new(bo),
-                _device: self.gbm.clone(),
+                _device: gbm.clone(),
             }),
         })
     }

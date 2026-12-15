@@ -28,7 +28,8 @@ have been tested with a scripted client but not yet with a Mac.
 - A Wayland session of one of these desktops:
   - Hyprland 0.56 or newer;
   - GNOME (tested with GNOME 50);
-  - KDE Plasma 6 (tested with Plasma 6.6).
+  - KDE Plasma 6 (tested with Plasma 6.6);
+  - Sway (tested with Sway 1.11, headless) or niri (not yet tested on a real session).
 - PipeWire for GNOME and KDE (they deliver the screen through it).
 - Rust 1.89 or newer to build.
 - A Mac with macOS 26 (and an SSH key for the SSH way in). Tested client: Screen Sharing 6.1 on macOS 26.7.2.
@@ -44,29 +45,38 @@ portal dialog asks for permission:
 
 ## Set up the Linux machine
 
-Get the binary: download the archive for your CPU from the
-[releases page](https://github.com/hivezga/ennyn-vnc/releases) and copy `ennyn-vnc` to
-`~/.local/bin`, or build it from a checkout with `cargo install --path . --root ~/.local`
-(needs the `libgbm` and `libpipewire-0.3` development packages and clang). The service
-file in `contrib/` expects it there. Then:
+Install it, then run `ennyn-vnc setup` once as the user whose desktop is shared.
+
+- **Ubuntu, Debian:** download `ennyn-vnc_*.deb` from the
+  [releases page](https://github.com/hivezga/ennyn-vnc/releases), then
+  `sudo apt install ./ennyn-vnc_*.deb`.
+- **Arch:** `makepkg -si` in `contrib/arch`.
+- **Anything else:** download the archive for your CPU from the releases page and copy
+  `ennyn-vnc` and `ennyn-vnc-tray` to `~/.local/bin`, or build from a checkout with
+  `cargo install --path . --root ~/.local` (needs clang and the development packages for
+  libgbm, PipeWire, GTK 4 and libadwaita; `--no-default-features` leaves out the tray).
 
 ```sh
-ennyn-vnc passwd                # the name and password Screen Sharing will ask for
+ennyn-vnc setup
 ```
 
-For the SSH way in, add the Mac's SSH public key (the line from `~/.ssh/id_ed25519.pub` on the Mac, or
-whichever key you use) to `~/.config/ennyn-vnc/authorized_keys`, one key per line. Lines
-with options such as `command=` are ignored.
+`setup` asks for the password Screen Sharing will use, asks whether to allow direct
+connections, installs a user service that starts with your desktop session, installs the
+tray icon, and prints the firewall commands to run (it never runs sudo itself). On GNOME
+it offers to stop the screen from blanking and locking. `--direct` and
+`--key mac_key.pub` answer two of the questions on the command line, and `--yes` takes the
+defaults for the rest.
 
-Open the SSH port in your firewall, for example `sudo ufw allow 5922/tcp`. For the direct
-way in, see [Connect directly](#connect-directly-on-a-lan-or-vpn) instead. Then run:
+The tray icon shows whether the server runs, who is connected and who is waiting for
+approval, lets you switch the shared monitor, and opens the settings window ("Ennyn-vnc"
+in the app menu does too). On GNOME the tray needs the AppIndicator extension, which
+Ubuntu includes; on Hyprland, a bar with a tray such as Waybar.
 
-```sh
-ennyn-vnc serve
-```
-
-`ennyn-vnc check` prints what `serve` will use: the desktop it found, the monitors and the
-one it will share. To start the server with your session, see `contrib/ennyn-vnc.service`.
+To do it by hand instead: `ennyn-vnc passwd` sets the password, the Mac's SSH public key
+goes in `~/.config/ennyn-vnc/authorized_keys` (one per line; lines with options such as
+`command=` are ignored), `ennyn-vnc serve` runs the server, and
+`contrib/ennyn-vnc.service` starts it with the session. `ennyn-vnc check` prints what
+`serve` will use: the desktop it found, the monitors and the one it will share.
 
 On GNOME, to connect to an unattended machine, set Screen Blank to Never (Settings, Power)
 and turn off Automatic Screen Lock (Settings, Privacy & Security, Screen Lock). Whenever
@@ -137,23 +147,55 @@ most VPNs (there, type the address). If the firewall filters incoming UDP, allow
 - The SSH listener keeps running; with no `authorized_keys` it lets nobody in. Pass
   `--no-ssh` to `serve` to turn it off.
 
+## While it runs
+
+```sh
+ennyn-vnc status            # monitors, the shared one, and who is connected
+ennyn-vnc output DP-3       # share another monitor now, connected viewers included
+ennyn-vnc output auto       # back to the focused monitor at each connection
+ennyn-vnc disconnect        # disconnect everyone (or give the id from `status`)
+ennyn-vnc approve 3         # with `approve = true`: let waiting viewer 3 in
+ennyn-vnc approve 3 --view-only
+ennyn-vnc deny 3
+```
+
+With `approve = true`, a correct password is not enough: a notification asks the person
+at this computer to Allow, allow View only, or Deny. No answer within a minute counts as
+Deny, and the Mac shows a failed login. The notification needs a notification service
+that shows buttons (GNOME, KDE, mako, dunst and swaync do); `ennyn-vnc approve` and the
+tray work without one.
+
+These talk to the running server through a socket in `$XDG_RUNTIME_DIR/ennyn-vnc`, which
+only you can open. `output` lasts until the server restarts; for good, set `output` in
+`config.toml`.
+
 ## Settings
 
 `~/.config/ennyn-vnc/config.toml`. Every key is optional.
 
 ```toml
-desktop = "gnome"          # hyprland, gnome or kde; default: detected
-output = "DP-3"            # monitor to share; default: the only one, or the focused one
-                           # (GNOME: the primary one). `ennyn-vnc check` lists the names
+desktop = "gnome"          # hyprland, gnome, kde, sway or niri; default: detected
+output = "DP-3"            # monitor to share; default: the only one, or the one focused
+                           # when each viewer connects (GNOME: the primary one).
+                           # `ennyn-vnc check` lists the names
 name = "desk"              # shown in the Screen Sharing title; default: host name
+virtual_display = "1920x1080"  # give each viewer a display of its own this size,
+                           # instead of a monitor (a machine with no monitor, say);
+                           # default: off
 rfb_port = 5900            # loopback port of the RFB server
 rfb_listen = []            # more RFB addresses for direct connections, LAN or VPN only
 bonjour = true             # list a direct address in Finder (needs rfb_listen and Avahi)
+encrypt = false            # encrypt the whole session, not just the password (untested
+                           # with a Mac yet, so off by default)
 ssh_listen = "[::]:5922"   # SSH listener address (this default takes IPv4 and IPv6)
+lock_on_start = false      # lock the session when the server starts (once per boot), for
+                           # automatic login; unlock it from the Mac (not on GNOME)
+approve = false            # ask the person at this computer to allow each viewer
+view_only = false          # viewers only watch: their keys, pointer and clipboard are ignored
 input = true               # let the viewer type and click
 clipboard = true           # share the clipboard
 
-[keyboard]                 # Hyprland only
+[keyboard]                 # Hyprland, Sway and niri
 layout = "us"              # must be the Mac's keyboard layout, as an XKB name
 variant = ""
 ```
@@ -167,7 +209,8 @@ Other files in the same directory: `passwd` (name and Argon2id hash), `authorize
 `ssh_host_ed25519_key`. `passwd` and `authorized_keys` are re-read at each login, so
 changes need no restart.
 
-Set `ENNYN_LOG=debug` for detailed logs.
+Set `ENNYN_LOG=debug` for detailed logs. `ENNYN_CAPTURE=wlr` or `ENNYN_CAPTURE=ext` forces
+one Wayland capture protocol on Hyprland and Sway, if the compositor's other one misbehaves.
 
 ## Security
 
@@ -187,13 +230,32 @@ Set `ENNYN_LOG=debug` for detailed logs.
   a second apart, across all connections.
 - Anyone who logs in controls your desktop session as you.
 
+## After a reboot
+
+Ennyn-vnc runs inside your desktop session, so it is not there at the login screen.
+For a machine you reach only from the Mac:
+
+1. Let the display manager log you in at boot. `ennyn-vnc setup` prints the lines for
+   yours (SDDM, GDM, greetd, LightDM); they change system files, so you run them.
+2. Set `lock_on_start = true`. The server locks the session as soon as it starts (once
+   per boot), so the desk is not left open, and you unlock it by typing your password in
+   Screen Sharing. The desktop needs a locker that answers logind's lock request: KDE has
+   one; on Hyprland use hypridle with `lock_cmd = hyprlock`, on Sway swayidle with
+   `lock 'swaylock'`.
+
+GNOME cannot do this: it stops screen sharing while the screen is locked, so a locked
+GNOME session is out of reach until someone unlocks it at the machine.
+
 ## Known limits
 
-- One monitor is shared, at its own resolution. Resizing the Screen Sharing window does
-  not change the remote resolution.
-- The pointer is always the cursor theme's arrow; it does not change shape over text or
-  links.
-- No sound, and no "high performance" mode.
+- Each viewer sees one monitor, at its own resolution (or a virtual display of a fixed
+  size). Resizing the Screen Sharing window does not change the remote resolution.
+- No file transfer yet.
+- On Hyprland the pointer is always the cursor theme's arrow; it does not change shape
+  over text or links. Hyprland 0.57's cursor capture comes back empty for the cursors it
+  draws itself. GNOME and KDE send the real shape.
+- No sound, and no "high performance" mode: Screen Sharing plays sound only in that mode,
+  which works between Macs only.
 - GNOME and KDE show their usual "screen is being shared" indicator during a session.
 - The first, idle connection Screen Sharing makes while its password prompt is open is
   dropped after 15 minutes.
