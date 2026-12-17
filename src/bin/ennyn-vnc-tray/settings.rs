@@ -1,6 +1,7 @@
 //! The settings window: the same settings as `config.toml`, the Screen Sharing password,
-//! and how a Mac connects. Saving rewrites `config.toml` (comments kept); the monitor
-//! applies at once, the rest after a server restart, which the window offers.
+//! and how a Mac connects. Saving rewrites `config.toml` (comments kept) and makes the
+//! server use it: it starts the server (and has it start with the session) when it is not
+//! running, and restarts it when no viewer is connected; the monitor applies at once.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use ennyn_vnc::config::Settings;
 use ennyn_vnc::config_edit::ConfigFile;
-use ennyn_vnc::control::{self, Request};
+use ennyn_vnc::control::{self, Request, Status};
 use ennyn_vnc::firewall;
 use ennyn_vnc::passwd::PasswordFile;
 
@@ -30,15 +31,19 @@ pub fn open(app: &adw::Application, dir: &Path) {
     let (tx, rx) = async_channel::bounded(1);
     let worker_dir = dir.to_path_buf();
     std::thread::spawn(move || {
-        let _ = tx.send_blocking(monitor_names(&worker_dir));
+        let status = crate::tray::fetch(&worker_dir);
+        let _ = tx.send_blocking((
+            monitor_names(&worker_dir, status.as_ref()),
+            status.is_some(),
+        ));
     });
     let app = app.clone();
     let dir = dir.to_path_buf();
     gtk::glib::spawn_future_local(async move {
-        let Ok(monitors) = rx.recv().await else {
+        let Ok((monitors, running)) = rx.recv().await else {
             return;
         };
-        match build(&app, &dir, monitors) {
+        match build(&app, &dir, monitors, running) {
             Ok(w) => w.present(),
             Err(e) => {
                 let d = adw::AlertDialog::new(Some("Ennyn-vnc settings"), Some(&format!("{e:#}")));
@@ -51,8 +56,8 @@ pub fn open(app: &adw::Application, dir: &Path) {
 }
 
 /// The monitors to offer: from the running server, else from the desktop directly.
-fn monitor_names(dir: &Path) -> Vec<String> {
-    if let Some(s) = crate::tray::fetch(dir) {
+fn monitor_names(dir: &Path, status: Option<&Status>) -> Vec<String> {
+    if let Some(s) = status {
         return s.monitors.iter().map(|m| m.name.clone()).collect();
     }
     let desktop = Settings::load(dir).ok().and_then(|s| s.desktop);
@@ -83,11 +88,117 @@ fn off_ui<T: Send + 'static>(
     });
 }
 
+/// What the "Connect from a Mac" row says: what to do next, or how to connect.
+fn connect_text(direct_on: bool, password_set: bool, running: bool) -> (String, String) {
+    let host = format!("{}.local", ennyn_vnc::config::host_name());
+    if !password_set {
+        (
+            "First set the password, at the bottom".into(),
+            "Screen Sharing cannot log in without it".into(),
+        )
+    } else if !running {
+        (
+            "The server is not running".into(),
+            "Save starts it, and from then on with each session".into(),
+        )
+    } else if direct_on {
+        (
+            "In Screen Sharing, or Finder > Network".into(),
+            format!("vnc://{host}"),
+        )
+    } else {
+        (
+            "Turn on direct connections below for vnc:// alone".into(),
+            "Through SSH, with the launcher script".into(),
+        )
+    }
+}
+
+/// The settings as saved, with the window's network switches applied, so the firewall
+/// buttons open the ports the switches ask for before Save.
+fn with_switches(dir: &Path, direct: bool, bonjour: bool) -> anyhow::Result<Settings> {
+    let mut s = Settings::load(dir)?;
+    if !direct {
+        s.rfb_listen.clear();
+    } else if s.rfb_listen.is_empty() {
+        s.rfb_listen = vec![DIRECT.parse()?];
+    }
+    s.bonjour = bonjour;
+    Ok(s)
+}
+
+/// The `ennyn-vnc` program next to this one, else the one on PATH.
+fn server_program() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.canonicalize().ok())
+        .map(|p| p.with_file_name("ennyn-vnc"))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from("ennyn-vnc"))
+}
+
+/// Makes the server start with the session and starts it, then waits until it answers.
+fn start_server(dir: &Path) -> anyhow::Result<()> {
+    let exe = server_program();
+    if exe.is_absolute() {
+        ennyn_vnc::setup::install_service(&exe)?;
+    } else {
+        anyhow::bail!("ennyn-vnc is not installed next to ennyn-vnc-tray or on PATH");
+    }
+    // The tray comes back with the session too.
+    if let Ok(tray) = std::env::current_exe().and_then(|p| p.canonicalize()) {
+        let _ = ennyn_vnc::setup::install_tray(&tray);
+    }
+    systemctl(&["start", "ennyn-vnc"])?;
+    wait_until_running(dir)
+}
+
+fn systemctl(args: &[&str]) -> anyhow::Result<()> {
+    let st = std::process::Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .status()?;
+    anyhow::ensure!(st.success(), "systemctl --user {} failed", args.join(" "));
+    Ok(())
+}
+
+/// Waits up to ten seconds for the server to answer; on failure, says why from its log.
+fn wait_until_running(dir: &Path) -> anyhow::Result<()> {
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if crate::tray::fetch(dir).is_some() {
+            return Ok(());
+        }
+    }
+    let log = std::process::Command::new("journalctl")
+        .args([
+            "--user",
+            "-u",
+            "ennyn-vnc",
+            "-n",
+            "1",
+            "-o",
+            "cat",
+            "-p",
+            "warning",
+        ])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    if log.is_empty() {
+        anyhow::bail!("the server did not start; see `journalctl --user -u ennyn-vnc`")
+    }
+    anyhow::bail!("the server did not start: {log}")
+}
+
 fn build(
     app: &adw::Application,
     dir: &Path,
     mut monitor_names: Vec<String>,
+    running: bool,
 ) -> anyhow::Result<adw::ApplicationWindow> {
+    // A fresh install has no config directory yet; the password and config go in it.
+    ennyn_vnc::config::ensure_dir(dir)?;
     let settings = Settings::load(dir)?;
     let dir: PathBuf = dir.to_path_buf();
 
@@ -98,20 +209,13 @@ fn build(
     let connect = adw::PreferencesGroup::builder()
         .title("Connect from a Mac")
         .build();
-    let host = format!("{}.local", ennyn_vnc::config::host_name());
     let direct_on = !settings.rfb_listen.is_empty();
+    let password_set = PasswordFile::load(&dir.join("passwd")).is_ok();
+    let (title, subtitle) = connect_text(direct_on, password_set, running);
     // "property" shows the subtitle as the value and the title as its label.
     let how = adw::ActionRow::builder()
-        .title(if direct_on {
-            "In Screen Sharing, or Finder > Network"
-        } else {
-            "Turn on direct connections below for vnc:// alone"
-        })
-        .subtitle(if direct_on {
-            format!("vnc://{host}")
-        } else {
-            "Through SSH, with the launcher script".to_string()
-        })
+        .title(title)
+        .subtitle(subtitle)
         .build();
     how.add_css_class("property");
     connect.add(&how);
@@ -241,8 +345,10 @@ fn build(
                 row.set_subtitle(&st.summary());
                 let rules: Vec<String> = st.rules.iter().map(|r| r.to_string()).collect();
                 row.set_tooltip_text((!rules.is_empty()).then(|| rules.join("\n")).as_deref());
+                open.set_visible(st.manager.is_some());
+                close.set_visible(st.manager.is_some());
                 open.set_sensitive(st.manager.is_some() && !st.all_open());
-                close.set_sensitive(!st.rules.is_empty());
+                close.set_sensitive(!st.rules.is_empty() || !st.known);
             }
             Err(e) => {
                 row.set_subtitle(&format!("{e:#}"));
@@ -253,27 +359,35 @@ fn build(
     };
     let fw_refresh = {
         let (dir, show) = (dir.clone(), fw_show.clone());
+        let (direct, bonjour) = (direct.clone(), bonjour.clone());
         move || {
             let (dir, show) = (dir.clone(), show.clone());
+            let (d, b) = (direct.is_active(), bonjour.is_active());
             off_ui(
-                move || Settings::load(&dir).and_then(|s| firewall::status(&s)),
+                move || with_switches(&dir, d, b).and_then(|s| firewall::status(&s)),
                 show,
             );
         }
     };
     fw_refresh();
+    for switch in [&direct, &bonjour] {
+        let refresh = fw_refresh.clone();
+        switch.connect_active_notify(move |_| refresh());
+    }
     for (button, opening) in [(fw_open.clone(), true), (fw_close.clone(), false)] {
         let (dir, toast, show, row) = (dir.clone(), toast.clone(), fw_show.clone(), fw_row.clone());
         let (open, close) = (fw_open.clone(), fw_close.clone());
+        let (direct, bonjour) = (direct.clone(), bonjour.clone());
         button.connect_clicked(move |_| {
             open.set_sensitive(false);
             close.set_sensitive(false);
             row.set_subtitle("Waiting for your password…");
             let (dir, toast, show) = (dir.clone(), toast.clone(), show.clone());
             let dir2 = dir.clone();
+            let (d, b) = (direct.is_active(), bonjour.is_active());
             off_ui(
                 move || {
-                    let s = Settings::load(&dir)?;
+                    let s = with_switches(&dir, d, b)?;
                     if opening {
                         firewall::open(&s)
                     } else {
@@ -285,7 +399,7 @@ fn build(
                         toast.add_toast(adw::Toast::new(&format!("{e:#}")));
                         // Show the real state again, whatever failed.
                         off_ui(
-                            move || Settings::load(&dir2).and_then(|s| firewall::status(&s)),
+                            move || with_switches(&dir2, d, b).and_then(|s| firewall::status(&s)),
                             show,
                         );
                     } else {
@@ -326,6 +440,18 @@ fn build(
     login.add(&again);
     login.set_header_suffix(Some(&set_pw));
     page.add(&login);
+    // Whether the server answered when last asked; the connect row depends on it.
+    let running = Rc::new(std::cell::Cell::new(running));
+    let show_connect = {
+        let (how, dir, direct, running) =
+            (how.clone(), dir.clone(), direct.clone(), running.clone());
+        move || {
+            let password_set = PasswordFile::load(&dir.join("passwd")).is_ok();
+            let (t, s) = connect_text(direct.is_active(), password_set, running.get());
+            how.set_title(&t);
+            how.set_subtitle(&s);
+        }
+    };
     {
         let (dir, toast, user, pw, again) = (
             dir.clone(),
@@ -334,6 +460,7 @@ fn build(
             pw.clone(),
             again.clone(),
         );
+        let show_connect = show_connect.clone();
         set_pw.connect_clicked(move |_| {
             let (a, b) = (pw.text(), again.text());
             let msg = if a.is_empty() {
@@ -347,6 +474,7 @@ fn build(
                     Ok(()) => {
                         pw.set_text("");
                         again.set_text("");
+                        show_connect();
                         "Password set; it applies at the next login".to_string()
                     }
                     Err(e) => format!("{e:#}"),
@@ -447,42 +575,89 @@ fn build(
         drop(old);
         *original.borrow_mut() = new;
         fw_after_save();
-        // The monitor applies at once; everything else needs a restart. Both ask the
-        // server, so off the UI thread.
-        let (dir2, toast2) = (dir.clone(), toast.clone());
+        // The monitor applies at once; everything else needs the server restarted, which
+        // happens here unless a viewer would be cut off. All of it waits on the server, so
+        // off the UI thread.
+        let (dir2, toast2, running2, show_connect2) = (
+            dir.clone(),
+            toast.clone(),
+            running.clone(),
+            show_connect.clone(),
+        );
+        let apply = move |dir2: &Path| -> anyhow::Result<Applied> {
+            let Some(status) = crate::tray::fetch(dir2) else {
+                start_server(dir2)?;
+                return Ok(Applied::Started);
+            };
+            if output_changed {
+                let _ = control::request_timeout(
+                    dir2,
+                    &Request::SetOutput { name: output },
+                    std::time::Duration::from_secs(3),
+                );
+            }
+            if !needs_restart {
+                return Ok(Applied::Saved);
+            }
+            if !status.viewers.is_empty() {
+                return Ok(Applied::WaitingForViewers);
+            }
+            systemctl(&["restart", "ennyn-vnc"])?;
+            wait_until_running(dir2)?;
+            Ok(Applied::Restarted)
+        };
         off_ui(
             move || {
-                if output_changed {
-                    let _ = control::request_timeout(
-                        &dir2,
-                        &Request::SetOutput { name: output },
-                        std::time::Duration::from_secs(3),
-                    );
-                }
-                crate::tray::fetch(&dir2).is_some()
+                let r = apply(&dir2);
+                (r, crate::tray::fetch(&dir2).is_some())
             },
-            move |running| {
-                if needs_restart && running {
-                    let t = adw::Toast::builder()
-                        .title("Saved. Restart the server to apply.")
-                        .button_label("Restart")
-                        .timeout(0)
-                        .build();
-                    t.connect_button_clicked(|_| {
-                        std::thread::spawn(|| {
-                            let _ = std::process::Command::new("systemctl")
-                                .args(["--user", "restart", "ennyn-vnc"])
-                                .status();
+            move |(r, now_running)| {
+                running2.set(now_running);
+                show_connect2();
+                match r {
+                    Ok(Applied::WaitingForViewers) => {
+                        let t = adw::Toast::builder()
+                            .title("Saved. A viewer is connected: restart the server to apply")
+                            .button_label("Restart")
+                            .timeout(0)
+                            .build();
+                        t.connect_button_clicked(|_| {
+                            std::thread::spawn(|| {
+                                let _ = systemctl(&["restart", "ennyn-vnc"]);
+                            });
                         });
-                    });
-                    toast2.add_toast(t);
-                } else {
-                    toast2.add_toast(adw::Toast::new("Saved"));
+                        toast2.add_toast(t);
+                    }
+                    Ok(Applied::Started) => toast2.add_toast(adw::Toast::new(
+                        "Saved. Ennyn-vnc is running and starts with each session",
+                    )),
+                    Ok(Applied::Saved) => toast2.add_toast(adw::Toast::new("Saved")),
+                    Ok(Applied::Restarted) => {
+                        toast2.add_toast(adw::Toast::new("Saved and applied"))
+                    }
+                    Err(e) => {
+                        let t = adw::Toast::builder()
+                            .title(format!("Saved, but {e:#}"))
+                            .timeout(0)
+                            .build();
+                        toast2.add_toast(t);
+                    }
                 }
             },
         );
     });
     Ok(window)
+}
+
+/// What Save did to the server.
+enum Applied {
+    /// It was not running; now it runs and starts with the session.
+    Started,
+    /// Nothing that needs a restart changed.
+    Saved,
+    Restarted,
+    /// A restart would cut off connected viewers, so it is left to the person.
+    WaitingForViewers,
 }
 
 /// The settings that need a restart, with the monitor first (it does not).

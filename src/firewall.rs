@@ -5,6 +5,9 @@
 //! the terminal when there is no desktop agent). All changes of one action run under a single
 //! prompt. Rules are allowed only from the networks this machine is on (private, CGNAT and
 //! unique-local ranges), never from anywhere.
+//!
+//! Ubuntu keeps ufw's rule files readable only by root. There, each Open or Close also reads
+//! them back as root, and that copy stands for them until they change.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -73,11 +76,17 @@ pub struct Status {
     pub ports: Vec<Port>,
     /// Rules that let traffic in to one of `ports`.
     pub rules: Vec<Rule>,
+    /// Whether `rules` is known: false when only root can read them and they changed since
+    /// the last Open or Close (or there was none).
+    pub known: bool,
 }
 
 impl Status {
-    /// Ports with no rule letting anything in.
+    /// Ports with no rule letting anything in; all of them when the rules are not known.
     pub fn closed(&self) -> Vec<Port> {
+        if !self.known {
+            return self.ports.clone();
+        }
         self.ports
             .iter()
             .copied()
@@ -92,7 +101,9 @@ impl Status {
     /// One line for the settings window or `ennyn-vnc firewall`.
     pub fn summary(&self) -> String {
         let Some(m) = self.manager else {
-            return "No firewall (ufw or firewalld) is running; nothing blocks the ports.".into();
+            return "Nothing to open: no firewall (ufw or firewalld) is on, so the ports are not \
+                    blocked."
+                .into();
         };
         let list = |ports: &[Port]| {
             ports
@@ -101,6 +112,12 @@ impl Status {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        if !self.known {
+            return format!(
+                "{m} is on; only root can read its rules, so Open shows whether {} are open",
+                list(&self.ports)
+            );
+        }
         let closed = self.closed();
         if closed.is_empty() {
             format!("{m}: open ({})", list(&self.ports))
@@ -157,14 +174,15 @@ pub fn status(s: &Settings) -> Result<Status> {
     let manager = detect();
     let ports = ports(s);
     let rules = match manager {
-        Some(Manager::Ufw) => ufw_rules(&ports)?,
-        Some(Manager::Firewalld) => firewalld_rules(&ports)?,
-        None => Vec::new(),
+        Some(Manager::Ufw) => ufw_rules_text().map(|t| parse_ufw(&t, &ports)),
+        Some(Manager::Firewalld) => Some(firewalld_rules(&ports)?),
+        None => Some(Vec::new()),
     };
     Ok(Status {
         manager,
         ports,
-        rules,
+        known: rules.is_some(),
+        rules: rules.unwrap_or_default(),
     })
 }
 
@@ -214,6 +232,10 @@ pub fn close_commands(st: &Status) -> Result<Vec<Vec<String>>> {
     let Some(m) = st.manager else {
         bail!("no firewall (ufw or firewalld) is running; nothing to close");
     };
+    if m == Manager::Ufw && !st.known {
+        // Without the rules, remove the ones Open added: ufw shows its comment.
+        return Ok(vec![argv(&["sh", "-c", UFW_DELETE_OURS])]);
+    }
     let mut cmds: Vec<Vec<String>> = st
         .rules
         .iter()
@@ -232,12 +254,25 @@ pub fn close_commands(st: &Status) -> Result<Vec<Vec<String>>> {
     Ok(cmds)
 }
 
-/// Runs `cmds` as root under one password prompt.
+/// Deletes, as root, every ufw rule with our comment (highest number first, so the numbers
+/// of the rest stay put).
+const UFW_DELETE_OURS: &str = "for n in $(ufw status numbered | \
+     sed -n 's/^\\[ *\\([0-9][0-9]*\\)\\].*# ennyn-vnc *$/\\1/p' | sort -rn); do \
+     ufw --force delete \"$n\" || exit 1; done";
+
+/// ufw's rule files, readable by root only on Ubuntu.
+const UFW_FILES: [&str; 2] = ["/etc/ufw/user.rules", "/etc/ufw/user6.rules"];
+
+/// Printed between the commands' output and the rule files read back as root.
+const RULES_MARK: &str = "### ennyn-vnc: ufw rules ###";
+
+/// Runs `cmds` as root under one password prompt. With ufw, it also reads ufw's rules back
+/// as root and keeps them for [`status`].
 pub fn run_as_root(cmds: &[Vec<String>]) -> Result<()> {
     if cmds.is_empty() {
         return Ok(());
     }
-    let script = cmds
+    let actions = cmds
         .iter()
         .map(|c| {
             c.iter()
@@ -247,15 +282,39 @@ pub fn run_as_root(cmds: &[Vec<String>]) -> Result<()> {
         })
         .collect::<Vec<_>>()
         .join(" && ");
-    let st = Command::new("pkexec")
+    let script = format!(
+        "{actions}; rc=$?; echo '{RULES_MARK}'; cat {} 2>/dev/null; exit $rc",
+        UFW_FILES.join(" ")
+    );
+    let out = Command::new("pkexec")
         .args(["/bin/sh", "-c", &script])
-        .status()
-        .context("running pkexec (is polkit installed?)")?;
-    match st.code() {
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("running pkexec (is polkit installed?)")?
+        .wait_with_output()
+        .context("waiting for pkexec")?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if let Some((_, rules)) = stdout.split_once(RULES_MARK) {
+        remember_ufw_rules(rules);
+    }
+    match out.status.code() {
         Some(0) => Ok(()),
+        // pkexec found no polkit agent to ask for the password: started over SSH, say, or
+        // outside the desktop session.
+        Some(127) if err.contains("authentication agent") => bail!(
+            "not changed: no password prompt can be shown here. Open Ennyn-vnc from the app \
+             menu, or run `ennyn-vnc firewall open` in a terminal"
+        ),
         // pkexec: 126 = the password prompt was dismissed or failed, 127 = not authorized.
         Some(126) | Some(127) => bail!("not changed: the password was not given"),
-        _ => bail!("the firewall command failed ({st})"),
+        _ => bail!(
+            "the firewall command failed ({}): {}",
+            out.status,
+            err.trim()
+        ),
     }
 }
 
@@ -296,16 +355,59 @@ fn rich_rule(net: &str, p: Port) -> String {
     )
 }
 
-/// Reads ufw's rule files (world-readable, unlike `ufw status`).
-fn ufw_rules(ports: &[Port]) -> Result<Vec<Rule>> {
+/// ufw's rules: its rule files when this user can read them, else the copy read as root at
+/// the last Open or Close while the files are as they were then; `None` when neither.
+fn ufw_rules_text() -> Option<String> {
     let mut text = String::new();
-    for f in ["/etc/ufw/user.rules", "/etc/ufw/user6.rules"] {
-        if let Ok(t) = std::fs::read_to_string(f) {
-            text.push_str(&t);
-            text.push('\n');
+    for f in UFW_FILES {
+        match std::fs::read_to_string(f) {
+            Ok(t) => {
+                text.push_str(&t);
+                text.push('\n');
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                return remembered_ufw_rules();
+            }
+            Err(_) => {}
         }
     }
-    Ok(parse_ufw(&text, ports))
+    Some(text)
+}
+
+/// When ufw's rule files last changed, to tell whether a remembered copy still holds.
+fn ufw_stamp() -> String {
+    UFW_FILES
+        .iter()
+        .map(|f| {
+            std::fs::metadata(f)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or_else(|| "-".to_string(), |d| d.as_nanos().to_string())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn remembered_path() -> Option<std::path::PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())?;
+    Some(std::path::Path::new(&runtime).join("ennyn-vnc/ufw-rules"))
+}
+
+fn remember_ufw_rules(rules: &str) {
+    let Some(path) = remembered_path() else {
+        return;
+    };
+    if let Some(d) = path.parent() {
+        let _ = crate::config::ensure_dir(d);
+    }
+    let _ = crate::config::write_private(&path, format!("{}\n{rules}", ufw_stamp()).as_bytes());
+}
+
+fn remembered_ufw_rules() -> Option<String> {
+    let text = std::fs::read_to_string(remembered_path()?).ok()?;
+    let (stamp, rules) = text.split_once('\n')?;
+    (stamp == ufw_stamp()).then(|| rules.to_string())
 }
 
 /// Picks our ports' allow rules out of ufw's `### tuple ###` lines.
@@ -564,6 +666,7 @@ rule family="ipv4" source address="10.0.0.0/8" port port="22" protocol="tcp" acc
                 "### tuple ### allow tcp 5922 0.0.0.0/0 any 0.0.0.0/0 in\n",
                 &[P5900, P5922],
             ),
+            known: true,
         };
         assert_eq!(st.closed(), [P5900]);
         let open = open_commands(&st, &["192.168.50.0/24".into()]).unwrap();
@@ -614,6 +717,25 @@ rule family="ipv4" source address="10.0.0.0/8" port port="22" protocol="tcp" acc
             ..st
         };
         assert!(open_commands(&none, &["10.0.0.0/8".into()]).is_err());
+    }
+
+    #[test]
+    fn rules_only_root_can_read() {
+        let st = Status {
+            manager: Some(Manager::Ufw),
+            ports: vec![P5900, P5922],
+            rules: Vec::new(),
+            known: false,
+        };
+        // Open allows every port (ufw skips rules it already has); Close removes ours by
+        // their comment.
+        assert_eq!(st.closed(), [P5900, P5922]);
+        assert_eq!(open_commands(&st, &["10.0.0.0/8".into()]).unwrap().len(), 2);
+        assert_eq!(
+            close_commands(&st).unwrap(),
+            [argv(&["sh", "-c", UFW_DELETE_OURS])]
+        );
+        assert!(st.summary().contains("only root"), "{}", st.summary());
     }
 
     #[test]

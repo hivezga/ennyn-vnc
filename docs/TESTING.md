@@ -143,6 +143,12 @@ Server debug logs while `live_server` logged in and clicked:
   Allow and answering `ennyn-vnc approve 1 --view-only` both let the viewer in as asked.
 - Tray and settings window in the GNOME VM (AppIndicator extension): icon, menu, settings
   window, and Save rewriting `config.toml` with a restart offer.
+- Setting up from the settings window alone on Ubuntu 26.04 (GNOME VM, `.deb` installed,
+  no config, service disabled, ufw on): password set, Open asked for the password through
+  GNOME's prompt and showed 5353/udp, 5900/tcp and 5922/tcp open although Ubuntu keeps
+  ufw's rule files readable by root only, Save enabled and started the server, and a
+  client from 10.0.2.2 got the RFB greeting with security type 30 on port 5900. A later
+  Save restarted the server by itself. With ufw off, the window says nothing needs opening.
 - `ennyn-vnc setup --yes --direct --key` in the GNOME VM: key added, user service written,
   enabled and started, tray installed and started, firewall commands printed. The `.deb`
   installed with apt on Ubuntu 26.04.

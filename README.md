@@ -75,6 +75,11 @@ approval, lets you switch the shared monitor, and opens the settings window ("En
 in the app menu does too). On GNOME the tray needs the AppIndicator extension, which
 Ubuntu includes; on Hyprland, a bar with a tray such as Waybar.
 
+The settings window alone is enough to set a machine up: set the password, turn on direct
+connections, press Open under Firewall if a firewall is on, and Save. Save starts the
+server and has it (and the tray icon) start with each session; later saves restart it
+when no viewer is connected.
+
 To do it by hand instead: `ennyn-vnc passwd` sets the password, the Mac's SSH public key
 goes in `~/.config/ennyn-vnc/authorized_keys` (one per line; lines with options such as
 `command=` are ignored), `ennyn-vnc serve` runs the server, and

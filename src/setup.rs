@@ -154,6 +154,36 @@ fn systemctl(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Writes the user unit that runs `exe` and enables it. Returns whether the unit changed.
+pub fn install_service(exe: &Path) -> Result<bool> {
+    let unit = config_home()?.join("systemd/user/ennyn-vnc.service");
+    let text = unit_text(exe);
+    let unit_changed = std::fs::read_to_string(&unit).ok().as_deref() != Some(text.as_str());
+    if unit_changed {
+        write(&unit, &text)?;
+        systemctl(&["daemon-reload"])?;
+    }
+    systemctl(&["enable", "ennyn-vnc"])?;
+    Ok(unit_changed)
+}
+
+/// Installs the app menu entry, its icon, and the tray's autostart entry for `tray`.
+pub fn install_tray(tray: &Path) -> Result<()> {
+    let data = data_home()?;
+    write(
+        &data.join(format!("icons/hicolor/scalable/apps/{APP_ID}.svg")),
+        ICON,
+    )?;
+    write(
+        &data.join(format!("applications/{APP_ID}.desktop")),
+        &desktop_text(LAUNCHER, tray),
+    )?;
+    write(
+        &config_home()?.join("autostart/ennyn-vnc-tray.desktop"),
+        &desktop_text(AUTOSTART, tray),
+    )
+}
+
 pub fn run(dir: &Path, opts: Options) -> Result<()> {
     let ask = Ask {
         interactive: !opts.yes && std::io::stdin().is_terminal(),
@@ -220,14 +250,7 @@ pub fn run(dir: &Path, opts: Options) -> Result<()> {
 
     if opts.service {
         println!("3. Start with the desktop session");
-        let unit = config_home()?.join("systemd/user/ennyn-vnc.service");
-        let text = unit_text(&exe);
-        let unit_changed = std::fs::read_to_string(&unit).ok().as_deref() != Some(text.as_str());
-        if unit_changed {
-            write(&unit, &text)?;
-            systemctl(&["daemon-reload"])?;
-        }
-        systemctl(&["enable", "ennyn-vnc"])?;
+        let unit_changed = install_service(&exe)?;
         let config_changed =
             std::fs::read_to_string(dir.join("config.toml")).unwrap_or_default() != config_before;
         let running = Command::new("systemctl")
@@ -267,19 +290,7 @@ pub fn run(dir: &Path, opts: Options) -> Result<()> {
     let tray = exe.with_file_name("ennyn-vnc-tray");
     if opts.tray && tray.exists() {
         println!("4. Tray icon and settings window");
-        let data = data_home()?;
-        write(
-            &data.join(format!("icons/hicolor/scalable/apps/{APP_ID}.svg")),
-            ICON,
-        )?;
-        write(
-            &data.join(format!("applications/{APP_ID}.desktop")),
-            &desktop_text(LAUNCHER, &tray),
-        )?;
-        write(
-            &config_home()?.join("autostart/ennyn-vnc-tray.desktop"),
-            &desktop_text(AUTOSTART, &tray),
-        )?;
+        install_tray(&tray)?;
         // Detached, so it outlives this command and does not hold its terminal.
         {
             use std::os::unix::process::CommandExt;
