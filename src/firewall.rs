@@ -76,6 +76,9 @@ pub struct Status {
     pub ports: Vec<Port>,
     /// Rules that let traffic in to one of `ports`.
     pub rules: Vec<Rule>,
+    /// Rules for ports these settings no longer need: ones Open added earlier, and any for
+    /// the extra ports asked about. Close removes them too.
+    pub leftover: Vec<Rule>,
     /// Whether `rules` is known: false when only root can read them and they changed since
     /// the last Open or Close (or there was none).
     pub known: bool,
@@ -119,13 +122,19 @@ impl Status {
             );
         }
         let closed = self.closed();
-        if closed.is_empty() {
+        let mut text = if closed.is_empty() {
             format!("{m}: open ({})", list(&self.ports))
         } else if closed.len() == self.ports.len() {
             format!("{m}: closed ({})", list(&self.ports))
         } else {
             format!("{m}: partly open; closed: {}", list(&closed))
+        };
+        if !self.leftover.is_empty() {
+            let ports: BTreeSet<Port> = self.leftover.iter().map(|r| r.port).collect();
+            let ports: Vec<Port> = ports.into_iter().collect();
+            text.push_str(&format!("; still open but not needed: {}", list(&ports)));
         }
+        text
     }
 }
 
@@ -171,19 +180,48 @@ pub fn detect() -> Option<Manager> {
 }
 
 pub fn status(s: &Settings) -> Result<Status> {
+    status_with(s, &[])
+}
+
+/// [`status`], counting rules for the ports in `also` that `s` does not need as leftover:
+/// the settings window passes the saved settings' ports while its switches differ.
+pub fn status_with(s: &Settings, also: &[Port]) -> Result<Status> {
     let manager = detect();
     let ports = ports(s);
-    let rules = match manager {
-        Some(Manager::Ufw) => ufw_rules_text().map(|t| parse_ufw(&t, &ports)),
-        Some(Manager::Firewalld) => Some(firewalld_rules(&ports)?),
-        None => Some(Vec::new()),
+    let found = match manager {
+        Some(Manager::Ufw) => ufw_rules_text().map(|t| {
+            let mut other = parse_ufw(&t, also);
+            other.extend(parse_ufw_ours(&t));
+            (parse_ufw(&t, &ports), other)
+        }),
+        Some(Manager::Firewalld) => {
+            let (list, rich) = firewalld_lists()?;
+            let mut other = parse_firewalld(&list, &rich, also);
+            other.extend(parse_firewalld_ours(&rich));
+            Some((parse_firewalld(&list, &rich, &ports), other))
+        }
+        None => Some(Default::default()),
     };
+    let known = found.is_some();
+    let (rules, other) = found.unwrap_or_default();
     Ok(Status {
         manager,
         ports,
-        known: rules.is_some(),
-        rules: rules.unwrap_or_default(),
+        leftover: leftover(&rules, other),
+        rules,
+        known,
     })
+}
+
+/// The rules in `other` that are not in `rules`, each once.
+fn leftover(rules: &[Rule], other: Vec<Rule>) -> Vec<Rule> {
+    let mut left: Vec<Rule> = Vec::new();
+    for r in other {
+        if !rules.iter().chain(&left).any(|x| x.raw == r.raw) {
+            left.push(r);
+        }
+    }
+    left
 }
 
 /// The commands that would open the closed ports to `networks`; nothing is run.
@@ -227,18 +265,25 @@ pub fn open_commands(st: &Status, networks: &[String]) -> Result<Vec<Vec<String>
     Ok(cmds)
 }
 
-/// The commands that would remove every rule letting traffic in to our ports; nothing is run.
-pub fn close_commands(st: &Status) -> Result<Vec<Vec<String>>> {
+/// The commands that would remove every rule letting traffic in to our ports, and the
+/// leftover ones; nothing is run. `also` names the extra ports given to [`status_with`].
+pub fn close_commands(st: &Status, also: &[Port]) -> Result<Vec<Vec<String>>> {
     let Some(m) = st.manager else {
         bail!("no firewall (ufw or firewalld) is running; nothing to close");
     };
     if m == Manager::Ufw && !st.known {
-        // Without the rules, remove the ones Open added: ufw shows its comment.
-        return Ok(vec![argv(&["sh", "-c", UFW_DELETE_OURS])]);
+        // Only root can read the rules, so root also picks the ones to delete.
+        let ports: Vec<Port> = st.ports.iter().chain(also).copied().collect();
+        return Ok(vec![argv(&[
+            "sh",
+            "-c",
+            &ufw_delete_script(&ports, &UFW_FILES),
+        ])]);
     }
     let mut cmds: Vec<Vec<String>> = st
         .rules
         .iter()
+        .chain(&st.leftover)
         .map(|r| match m {
             Manager::Ufw => {
                 let mut v = argv(&["ufw", "delete"]);
@@ -254,11 +299,44 @@ pub fn close_commands(st: &Status) -> Result<Vec<Vec<String>>> {
     Ok(cmds)
 }
 
-/// Deletes, as root, every ufw rule with our comment (highest number first, so the numbers
-/// of the rest stay put).
-const UFW_DELETE_OURS: &str = "for n in $(ufw status numbered | \
-     sed -n 's/^\\[ *\\([0-9][0-9]*\\)\\].*# ennyn-vnc *$/\\1/p' | sort -rn); do \
-     ufw --force delete \"$n\" || exit 1; done";
+/// A script that deletes, as root, the ufw rules in `files` that [`parse_ufw`] would find
+/// for `ports`, and every one with our comment. The rules are read before the first delete,
+/// as ufw rewrites the files.
+fn ufw_delete_script(ports: &[Port], files: &[&str]) -> String {
+    let wanted: BTreeSet<String> = ports
+        .iter()
+        .flat_map(|p| [p.to_string(), format!("{}/any", p.port)])
+        .collect();
+    let wanted = wanted.into_iter().collect::<Vec<_>>().join("|");
+    // `case` allows no empty pattern; no port is called "-".
+    let wanted = if wanted.is_empty() { "-" } else { &wanted };
+    let files = files
+        .iter()
+        .map(|f| shell_quote(f))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let ours = comment_field();
+    format!(
+        r#"rules=$(cat {files} 2>/dev/null)
+printf '%s\n' "$rules" | while read -r a b c action proto port dst sport src dir rest; do
+  [ "$a $b $c $action $sport $dir" = '### tuple ### allow any in' ] || continue
+  case "$port/$proto" in
+    {wanted}) ;;
+    *) case " $rest " in *" {ours} "*) ;; *) continue ;; esac ;;
+  esac
+  case "$dst" in 0.0.0.0/0 | ::/0) dst=any ;; esac
+  set -- allow from "$src" to "$dst" port "$port"
+  [ "$proto" = any ] || set -- "$@" proto "$proto"
+  ufw delete "$@" </dev/null || exit 1
+done"#
+    )
+}
+
+/// How ufw's rule files store [`COMMENT`].
+fn comment_field() -> String {
+    let hex: String = COMMENT.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("comment={hex}")
+}
 
 /// ufw's rule files, readable by root only on Ubuntu.
 const UFW_FILES: [&str; 2] = ["/etc/ufw/user.rules", "/etc/ufw/user6.rules"];
@@ -325,11 +403,12 @@ pub fn open(s: &Settings) -> Result<Status> {
     status(s)
 }
 
-/// Removes every rule that lets traffic in to our ports.
-pub fn close(s: &Settings) -> Result<Status> {
-    let st = status(s)?;
-    run_as_root(&close_commands(&st)?)?;
-    status(s)
+/// Removes every rule that lets traffic in to our ports or to those in `also`, and the ones
+/// Open added for other settings.
+pub fn close(s: &Settings, also: &[Port]) -> Result<Status> {
+    let st = status_with(s, also)?;
+    run_as_root(&close_commands(&st, also)?)?;
+    status_with(s, also)
 }
 
 fn argv(a: &[&str]) -> Vec<String> {
@@ -450,7 +529,30 @@ fn parse_ufw(text: &str, ports: &[Port]) -> Vec<Rule> {
     rules
 }
 
-fn firewalld_rules(ports: &[Port]) -> Result<Vec<Rule>> {
+/// Picks the allow rules with our comment out of ufw's tuples, whatever their port.
+fn parse_ufw_ours(text: &str) -> Vec<Rule> {
+    let ours = comment_field();
+    let mut rules = Vec::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if !f.contains(&ours.as_str()) {
+            continue;
+        }
+        let (Some(proto), Some(port)) = (f.get(4), f.get(5).and_then(|p| p.parse().ok())) else {
+            continue;
+        };
+        let proto = match *proto {
+            "tcp" => "tcp",
+            "udp" => "udp",
+            _ => "any",
+        };
+        rules.extend(parse_ufw(line, &[Port { port, proto }]));
+    }
+    rules
+}
+
+/// firewalld's open ports and rich rules, as it lists them.
+fn firewalld_lists() -> Result<(String, String)> {
     let query = |arg: &str| -> Result<String> {
         let out = Command::new("firewall-cmd")
             .args(["--permanent", arg])
@@ -464,11 +566,29 @@ fn firewalld_rules(ports: &[Port]) -> Result<Vec<Rule>> {
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    Ok(parse_firewalld(
-        &query("--list-ports")?,
-        &query("--list-rich-rules")?,
-        ports,
-    ))
+    Ok((query("--list-ports")?, query("--list-rich-rules")?))
+}
+
+/// firewalld keeps no comments, so a rule counts as ours when it is for one of the default
+/// direct ports and reads exactly as Open writes it.
+fn parse_firewalld_ours(rich: &str) -> Vec<Rule> {
+    const DIRECT: [Port; 2] = [
+        Port {
+            port: crate::config::DEFAULT_RFB_PORT,
+            proto: "tcp",
+        },
+        Port {
+            port: 5353,
+            proto: "udp",
+        },
+    ];
+    let mut rules = parse_firewalld("", rich, &DIRECT);
+    rules.retain(|r| {
+        r.from
+            .as_deref()
+            .is_some_and(|net| r.raw == format!("--remove-rich-rule={}", rich_rule(net, r.port)))
+    });
+    rules
 }
 
 fn parse_firewalld(port_list: &str, rich: &str, ports: &[Port]) -> Vec<Rule> {
@@ -666,6 +786,7 @@ rule family="ipv4" source address="10.0.0.0/8" port port="22" protocol="tcp" acc
                 "### tuple ### allow tcp 5922 0.0.0.0/0 any 0.0.0.0/0 in\n",
                 &[P5900, P5922],
             ),
+            leftover: Vec::new(),
             known: true,
         };
         assert_eq!(st.closed(), [P5900]);
@@ -687,7 +808,7 @@ rule family="ipv4" source address="10.0.0.0/8" port port="22" protocol="tcp" acc
                 COMMENT
             ])]
         );
-        let close = close_commands(&st).unwrap();
+        let close = close_commands(&st, &[]).unwrap();
         assert_eq!(
             close,
             [argv(&[
@@ -725,17 +846,108 @@ rule family="ipv4" source address="10.0.0.0/8" port port="22" protocol="tcp" acc
             manager: Some(Manager::Ufw),
             ports: vec![P5900, P5922],
             rules: Vec::new(),
+            leftover: Vec::new(),
             known: false,
         };
-        // Open allows every port (ufw skips rules it already has); Close removes ours by
-        // their comment.
+        // Open allows every port (ufw skips rules it already has); Close picks the rules as
+        // root.
         assert_eq!(st.closed(), [P5900, P5922]);
         assert_eq!(open_commands(&st, &["10.0.0.0/8".into()]).unwrap().len(), 2);
         assert_eq!(
-            close_commands(&st).unwrap(),
-            [argv(&["sh", "-c", UFW_DELETE_OURS])]
+            close_commands(&st, &[MDNS]).unwrap(),
+            [argv(&[
+                "sh",
+                "-c",
+                &ufw_delete_script(&[P5900, P5922, MDNS], &UFW_FILES)
+            ])]
         );
         assert!(st.summary().contains("only root"), "{}", st.summary());
+    }
+
+    const MIXED: &str = "\
+*filter
+### RULES ###
+
+### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in
+### tuple ### allow tcp 5900 0.0.0.0/0 any 192.168.1.0/24 in
+### tuple ### allow any 5922 0.0.0.0/0 any 0.0.0.0/0 in comment=6d696e65
+### tuple ### allow tcp 5999 0.0.0.0/0 any 10.0.0.0/8 in comment=656e6e796e2d766e63
+### tuple ### allow udp 5353 0.0.0.0/0 any 10.0.0.0/8 in
+### tuple ### deny tcp 5900 0.0.0.0/0 any 10.0.0.0/8 in
+### tuple ### allow tcp 5900 ::/0 any fd00::/64 in comment=656e6e796e2d766e63
+";
+
+    #[test]
+    fn root_deletes_the_rules_the_user_would_see() {
+        let dir = std::env::temp_dir().join(format!("ennyn ufw {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("user.rules");
+        std::fs::write(&file, MIXED).unwrap();
+        let run = |ports: &[Port], ufw: &str| {
+            let missing = dir.join("user6.rules");
+            let files = [file.to_str().unwrap(), missing.to_str().unwrap()];
+            let script = ufw_delete_script(ports, &files);
+            Command::new("sh")
+                .args(["-c", &format!("ufw() {{ {ufw}; }}\n{script}")])
+                .output()
+                .unwrap()
+        };
+        let both = run(&[P5900, P5922], "echo \"$@\"");
+        let ours = run(&[], "echo \"$@\"");
+        let failing = run(&[P5900], "return 1");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(both.status.success());
+        assert_eq!(
+            String::from_utf8(both.stdout).unwrap(),
+            "\
+delete allow from 192.168.1.0/24 to any port 5900 proto tcp
+delete allow from 0.0.0.0/0 to any port 5922
+delete allow from 10.0.0.0/8 to any port 5999 proto tcp
+delete allow from fd00::/64 to any port 5900 proto tcp
+"
+        );
+        // With no ports, only the ones with our comment.
+        assert_eq!(String::from_utf8(ours.stdout).unwrap().lines().count(), 2);
+        assert!(!failing.status.success());
+    }
+
+    #[test]
+    fn leftover_rules_are_shown_and_closed() {
+        // Direct connections switched off: only SSH is needed, 5900 is still saved.
+        let mut other = parse_ufw(MIXED, &[P5900]);
+        other.extend(parse_ufw_ours(MIXED));
+        let rules = parse_ufw(MIXED, &[P5922]);
+        let st = Status {
+            manager: Some(Manager::Ufw),
+            ports: vec![P5922],
+            leftover: leftover(&rules, other),
+            rules,
+            known: true,
+        };
+        assert_eq!(
+            st.summary(),
+            "ufw: open (5922/tcp); still open but not needed: 5900/tcp, 5999/tcp"
+        );
+        let close = close_commands(&st, &[P5900]).unwrap();
+        let close: Vec<String> = close.iter().map(|c| c.join(" ")).collect();
+        assert_eq!(
+            close,
+            [
+                "ufw delete allow from 0.0.0.0/0 to any port 5922",
+                "ufw delete allow from 192.168.1.0/24 to any port 5900 proto tcp",
+                "ufw delete allow from fd00::/64 to any port 5900 proto tcp",
+                "ufw delete allow from 10.0.0.0/8 to any port 5999 proto tcp",
+            ]
+        );
+    }
+
+    #[test]
+    fn firewalld_rules_written_by_open_are_ours() {
+        let other_app = r#"rule family="ipv4" source address="10.0.0.0/8" port port="5900" protocol="tcp" log accept"#;
+        let rich = format!("{}\n{other_app}\n", rich_rule("192.168.1.0/24", P5900));
+        let ours = parse_firewalld_ours(&rich);
+        assert_eq!(ours.len(), 1);
+        assert_eq!(ours[0].to_string(), "5900/tcp from 192.168.1.0/24");
     }
 
     #[test]

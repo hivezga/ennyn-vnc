@@ -1,18 +1,20 @@
 //! The settings window: the same settings as `config.toml`, the Screen Sharing password,
 //! and how a Mac connects. Saving rewrites `config.toml` (comments kept) and makes the
 //! server use it: it starts the server (and has it start with the session) when it is not
-//! running, and restarts it when no viewer is connected; the monitor applies at once.
+//! running, and restarts it when no viewer is connected or waiting for approval; the monitor
+//! applies at once.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use ennyn_vnc::config::Settings;
 use ennyn_vnc::config_edit::ConfigFile;
-use ennyn_vnc::control::{self, Request, Status};
+use ennyn_vnc::control::Status;
 use ennyn_vnc::firewall;
 use ennyn_vnc::passwd::PasswordFile;
+use ennyn_vnc::service::{self, Applied};
 
 /// The direct-connection address the switch turns on.
 const DIRECT: &str = "[::]:5900";
@@ -115,80 +117,22 @@ fn connect_text(direct_on: bool, password_set: bool, running: bool) -> (String, 
 }
 
 /// The settings as saved, with the window's network switches applied, so the firewall
-/// buttons open the ports the switches ask for before Save.
-fn with_switches(dir: &Path, direct: bool, bonjour: bool) -> anyhow::Result<Settings> {
+/// buttons open the ports the switches ask for before Save. Also the ports of the settings
+/// as saved, which the server may still use: Close closes those too.
+fn with_switches(
+    dir: &Path,
+    direct: bool,
+    bonjour: bool,
+) -> anyhow::Result<(Settings, Vec<firewall::Port>)> {
     let mut s = Settings::load(dir)?;
+    let saved = firewall::ports(&s);
     if !direct {
         s.rfb_listen.clear();
     } else if s.rfb_listen.is_empty() {
         s.rfb_listen = vec![DIRECT.parse()?];
     }
     s.bonjour = bonjour;
-    Ok(s)
-}
-
-/// The `ennyn-vnc` program next to this one, else the one on PATH.
-fn server_program() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.canonicalize().ok())
-        .map(|p| p.with_file_name("ennyn-vnc"))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| PathBuf::from("ennyn-vnc"))
-}
-
-/// Makes the server start with the session and starts it, then waits until it answers.
-fn start_server(dir: &Path) -> anyhow::Result<()> {
-    let exe = server_program();
-    if exe.is_absolute() {
-        ennyn_vnc::setup::install_service(&exe)?;
-    } else {
-        anyhow::bail!("ennyn-vnc is not installed next to ennyn-vnc-tray or on PATH");
-    }
-    // The tray comes back with the session too.
-    if let Ok(tray) = std::env::current_exe().and_then(|p| p.canonicalize()) {
-        let _ = ennyn_vnc::setup::install_tray(&tray);
-    }
-    systemctl(&["start", "ennyn-vnc"])?;
-    wait_until_running(dir)
-}
-
-fn systemctl(args: &[&str]) -> anyhow::Result<()> {
-    let st = std::process::Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .status()?;
-    anyhow::ensure!(st.success(), "systemctl --user {} failed", args.join(" "));
-    Ok(())
-}
-
-/// Waits up to ten seconds for the server to answer; on failure, says why from its log.
-fn wait_until_running(dir: &Path) -> anyhow::Result<()> {
-    for _ in 0..20 {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        if crate::tray::fetch(dir).is_some() {
-            return Ok(());
-        }
-    }
-    let log = std::process::Command::new("journalctl")
-        .args([
-            "--user",
-            "-u",
-            "ennyn-vnc",
-            "-n",
-            "1",
-            "-o",
-            "cat",
-            "-p",
-            "warning",
-        ])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    if log.is_empty() {
-        anyhow::bail!("the server did not start; see `journalctl --user -u ennyn-vnc`")
-    }
-    anyhow::bail!("the server did not start: {log}")
+    Ok((s, saved))
 }
 
 fn build(
@@ -343,12 +287,13 @@ fn build(
         move |st: anyhow::Result<firewall::Status>| match st {
             Ok(st) => {
                 row.set_subtitle(&st.summary());
-                let rules: Vec<String> = st.rules.iter().map(|r| r.to_string()).collect();
+                let rules = st.rules.iter().chain(&st.leftover);
+                let rules: Vec<String> = rules.map(|r| r.to_string()).collect();
                 row.set_tooltip_text((!rules.is_empty()).then(|| rules.join("\n")).as_deref());
                 open.set_visible(st.manager.is_some());
                 close.set_visible(st.manager.is_some());
                 open.set_sensitive(st.manager.is_some() && !st.all_open());
-                close.set_sensitive(!st.rules.is_empty() || !st.known);
+                close.set_sensitive(!rules.is_empty() || !st.known);
             }
             Err(e) => {
                 row.set_subtitle(&format!("{e:#}"));
@@ -357,15 +302,33 @@ fn build(
             }
         }
     };
+    // While Open or Close runs, the row says so and nothing else changes it.
+    let fw_busy = Rc::new(Cell::new(false));
+    // Counts the refreshes, so only the newest one's result is shown.
+    let fw_newest = Rc::new(Cell::new(0u64));
     let fw_refresh = {
-        let (dir, show) = (dir.clone(), fw_show.clone());
+        let (dir, show) = (dir.clone(), fw_show);
         let (direct, bonjour) = (direct.clone(), bonjour.clone());
+        let (busy, newest) = (fw_busy.clone(), fw_newest);
         move || {
+            if busy.get() {
+                return;
+            }
+            newest.set(newest.get() + 1);
+            let this = newest.get();
             let (dir, show) = (dir.clone(), show.clone());
+            let (busy, newest) = (busy.clone(), newest.clone());
             let (d, b) = (direct.is_active(), bonjour.is_active());
             off_ui(
-                move || with_switches(&dir, d, b).and_then(|s| firewall::status(&s)),
-                show,
+                move || {
+                    let (s, saved) = with_switches(&dir, d, b)?;
+                    firewall::status_with(&s, &saved)
+                },
+                move |st| {
+                    if !busy.get() && newest.get() == this {
+                        show(st);
+                    }
+                },
             );
         }
     };
@@ -375,36 +338,34 @@ fn build(
         switch.connect_active_notify(move |_| refresh());
     }
     for (button, opening) in [(fw_open.clone(), true), (fw_close.clone(), false)] {
-        let (dir, toast, show, row) = (dir.clone(), toast.clone(), fw_show.clone(), fw_row.clone());
+        let (dir, toast, row) = (dir.clone(), toast.clone(), fw_row.clone());
+        let (busy, refresh) = (fw_busy.clone(), fw_refresh.clone());
         let (open, close) = (fw_open.clone(), fw_close.clone());
         let (direct, bonjour) = (direct.clone(), bonjour.clone());
         button.connect_clicked(move |_| {
+            busy.set(true);
             open.set_sensitive(false);
             close.set_sensitive(false);
             row.set_subtitle("Waiting for your password…");
-            let (dir, toast, show) = (dir.clone(), toast.clone(), show.clone());
-            let dir2 = dir.clone();
+            let (dir, toast) = (dir.clone(), toast.clone());
+            let (busy, refresh) = (busy.clone(), refresh.clone());
             let (d, b) = (direct.is_active(), bonjour.is_active());
             off_ui(
                 move || {
-                    let s = with_switches(&dir, d, b)?;
+                    let (s, saved) = with_switches(&dir, d, b)?;
                     if opening {
                         firewall::open(&s)
                     } else {
-                        firewall::close(&s)
+                        firewall::close(&s, &saved)
                     }
                 },
                 move |r: anyhow::Result<firewall::Status>| {
                     if let Err(e) = &r {
                         toast.add_toast(adw::Toast::new(&format!("{e:#}")));
-                        // Show the real state again, whatever failed.
-                        off_ui(
-                            move || with_switches(&dir2, d, b).and_then(|s| firewall::status(&s)),
-                            show,
-                        );
-                    } else {
-                        show(r);
                     }
+                    // Show the state for the switches as they are now, whatever happened.
+                    busy.set(false);
+                    refresh();
                 },
             );
         });
@@ -441,7 +402,7 @@ fn build(
     login.set_header_suffix(Some(&set_pw));
     page.add(&login);
     // Whether the server answered when last asked; the connect row depends on it.
-    let running = Rc::new(std::cell::Cell::new(running));
+    let running = Rc::new(Cell::new(running));
     let show_connect = {
         let (how, dir, direct, running) =
             (how.clone(), dir.clone(), direct.clone(), running.clone());
@@ -507,7 +468,9 @@ fn build(
 
     let original = Rc::new(RefCell::new(settings));
     let fw_after_save = fw_refresh.clone();
-    save.connect_clicked(move |_| {
+    // The message of the last Save that stays until closed; the next Save replaces it.
+    let staying: Rc<RefCell<Option<adw::Toast>>> = Rc::default();
+    save.connect_clicked(move |button| {
         let mut cfg = match ConfigFile::load(&dir) {
             Ok(c) => c,
             Err(e) => {
@@ -577,87 +540,77 @@ fn build(
         fw_after_save();
         // The monitor applies at once; everything else needs the server restarted, which
         // happens here unless a viewer would be cut off. All of it waits on the server, so
-        // off the UI thread.
-        let (dir2, toast2, running2, show_connect2) = (
+        // off the UI thread, and one Save at a time.
+        let (dir2, toast2, running2, show_connect2, button) = (
             dir.clone(),
             toast.clone(),
             running.clone(),
             show_connect.clone(),
+            button.clone(),
         );
-        let apply = move |dir2: &Path| -> anyhow::Result<Applied> {
-            let Some(status) = crate::tray::fetch(dir2) else {
-                start_server(dir2)?;
-                return Ok(Applied::Started);
-            };
-            if output_changed {
-                let _ = control::request_timeout(
-                    dir2,
-                    &Request::SetOutput { name: output },
-                    std::time::Duration::from_secs(3),
-                );
-            }
-            if !needs_restart {
-                return Ok(Applied::Saved);
-            }
-            if !status.viewers.is_empty() {
-                return Ok(Applied::WaitingForViewers);
-            }
-            systemctl(&["restart", "ennyn-vnc"])?;
-            wait_until_running(dir2)?;
-            Ok(Applied::Restarted)
-        };
+        button.set_sensitive(false);
+        if let Some(t) = staying.take() {
+            t.dismiss();
+        }
+        let staying = staying.clone();
+        let output = output_changed.then_some(output);
+        let shown_dir = dir.display().to_string();
         off_ui(
             move || {
-                let r = apply(&dir2);
+                let r = service::apply(&dir2, needs_restart, output);
                 (r, crate::tray::fetch(&dir2).is_some())
             },
             move |(r, now_running)| {
+                button.set_sensitive(true);
                 running2.set(now_running);
                 show_connect2();
-                match r {
-                    Ok(Applied::WaitingForViewers) => {
-                        let t = adw::Toast::builder()
-                            .title("Saved. A viewer is connected: restart the server to apply")
-                            .button_label("Restart")
-                            .timeout(0)
-                            .build();
-                        t.connect_button_clicked(|_| {
-                            std::thread::spawn(|| {
-                                let _ = systemctl(&["restart", "ennyn-vnc"]);
-                            });
+                let done = |text: &str| toast2.add_toast(adw::Toast::new(text));
+                let stay = |text: &str| {
+                    // A label of our own, as a toast cuts its title off at one line.
+                    let label = gtk::Label::builder().label(text).wrap(true).xalign(0.0);
+                    let t = adw::Toast::builder()
+                        .custom_title(&label.build())
+                        .timeout(0)
+                        .build();
+                    toast2.add_toast(t.clone());
+                    staying.replace(Some(t.clone()));
+                    t
+                };
+                let offer_restart = |text: &str| {
+                    let t = stay(text);
+                    t.set_button_label(Some("Restart"));
+                    t.connect_button_clicked(|_| {
+                        std::thread::spawn(|| {
+                            let _ = service::restart();
                         });
-                        toast2.add_toast(t);
+                    });
+                };
+                match r {
+                    Ok(Applied::Started) => {
+                        done("Saved. Ennyn-vnc is running and starts with each session")
                     }
-                    Ok(Applied::Started) => toast2.add_toast(adw::Toast::new(
-                        "Saved. Ennyn-vnc is running and starts with each session",
-                    )),
-                    Ok(Applied::Saved) => toast2.add_toast(adw::Toast::new("Saved")),
-                    Ok(Applied::Restarted) => {
-                        toast2.add_toast(adw::Toast::new("Saved and applied"))
+                    Ok(Applied::Saved) => done("Saved"),
+                    Ok(Applied::Restarted) => done("Saved and applied"),
+                    Ok(Applied::WaitingForViewers) => {
+                        offer_restart("Saved. A viewer is connected: restart the server to apply")
+                    }
+                    Ok(Applied::NotAnswering) => {
+                        offer_restart("Saved. The server is not answering: restart it to apply")
+                    }
+                    Ok(Applied::NotTheService) => {
+                        stay("Saved. This server does not run as the service: restart it to apply");
+                    }
+                    Ok(Applied::NotStarted) => {
+                        stay(&format!("Saved. No server is running for {shown_dir}"));
                     }
                     Err(e) => {
-                        let t = adw::Toast::builder()
-                            .title(format!("Saved, but {e:#}"))
-                            .timeout(0)
-                            .build();
-                        toast2.add_toast(t);
+                        stay(&format!("Saved, but {e:#}"));
                     }
                 }
             },
         );
     });
     Ok(window)
-}
-
-/// What Save did to the server.
-enum Applied {
-    /// It was not running; now it runs and starts with the session.
-    Started,
-    /// Nothing that needs a restart changed.
-    Saved,
-    Restarted,
-    /// A restart would cut off connected viewers, so it is left to the person.
-    WaitingForViewers,
 }
 
 /// The settings that need a restart, with the monitor first (it does not).

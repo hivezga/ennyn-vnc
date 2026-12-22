@@ -10,7 +10,7 @@ pub const DEFAULT_RFB_PORT: u16 = 5900;
 pub const DEFAULT_SSH_PORT: u16 = 5922;
 
 /// `config.toml`. Every key is optional.
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// Desktop to drive: `hyprland`, `gnome`, `kde`, `sway` or `niri`. Default: detected.
@@ -53,7 +53,7 @@ pub struct Settings {
 
 /// The Linux keymap used for injected keys on Hyprland. The Mac sends key positions, so this
 /// should name the same layout the Mac uses. GNOME and KDE use the desktop's own layout.
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Keyboard {
     pub layout: String,
@@ -101,6 +101,16 @@ impl Settings {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
         }
+    }
+
+    /// Whether a server running with `self` must restart to use `new`. The monitor is the
+    /// one setting that changes without a restart, and `lock_on_start` is only for the next
+    /// start.
+    pub fn needs_restart(&self, new: &Self) -> bool {
+        let mut old = self.clone();
+        old.output.clone_from(&new.output);
+        old.lock_on_start = new.lock_on_start;
+        old != *new
     }
 }
 
@@ -169,6 +179,18 @@ pub fn host_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_monitor_changes_without_a_restart() {
+        let running = Settings::default();
+        let mut new = Settings {
+            output: Some("DP-1".into()),
+            ..Default::default()
+        };
+        assert!(!running.needs_restart(&new));
+        new.approve = true;
+        assert!(running.needs_restart(&new));
+    }
 
     #[test]
     fn empty_file_is_defaults() {

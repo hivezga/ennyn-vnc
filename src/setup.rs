@@ -167,8 +167,33 @@ pub fn install_service(exe: &Path) -> Result<bool> {
     Ok(unit_changed)
 }
 
-/// Installs the app menu entry, its icon, and the tray's autostart entry for `tray`.
-pub fn install_tray(tray: &Path) -> Result<()> {
+/// Whether the user's unit is one [`install_service`] wrote for a program that is gone.
+pub fn unit_program_is_gone() -> bool {
+    config_home()
+        .and_then(|c| {
+            Ok(std::fs::read_to_string(
+                c.join("systemd/user/ennyn-vnc.service"),
+            )?)
+        })
+        .is_ok_and(|text| written_for(&text).is_some_and(|exe| !exe.exists()))
+}
+
+/// The program `text` starts, when [`unit_text`] wrote it and nobody edited it.
+fn written_for(text: &str) -> Option<PathBuf> {
+    let exec = text.lines().find_map(|l| l.strip_prefix("ExecStart="))?;
+    let exe = PathBuf::from(exec.strip_suffix(" serve")?);
+    (unit_text(&exe) == text).then_some(exe)
+}
+
+/// Installs the app menu entry, its icon, and the tray's autostart entry for `tray`. With
+/// `replace` off, files that exist stay as they are.
+pub fn install_tray(tray: &Path, replace: bool) -> Result<()> {
+    let write = |path: &Path, text: &str| {
+        if !replace && path.exists() {
+            return Ok(());
+        }
+        write(path, text)
+    };
     let data = data_home()?;
     write(
         &data.join(format!("icons/hicolor/scalable/apps/{APP_ID}.svg")),
@@ -290,7 +315,7 @@ pub fn run(dir: &Path, opts: Options) -> Result<()> {
     let tray = exe.with_file_name("ennyn-vnc-tray");
     if opts.tray && tray.exists() {
         println!("4. Tray icon and settings window");
-        install_tray(&tray)?;
+        install_tray(&tray, true)?;
         // Detached, so it outlives this command and does not hold its terminal.
         {
             use std::os::unix::process::CommandExt;
@@ -401,6 +426,15 @@ mod tests {
             spaced.contains("ExecStart=\"/opt/my apps/ennyn-vnc\" serve"),
             "{spaced}"
         );
+    }
+
+    #[test]
+    fn edited_units_are_not_ours() {
+        let exe = Path::new("/home/a/.local/bin/ennyn-vnc");
+        let u = unit_text(exe);
+        assert_eq!(written_for(&u).as_deref(), Some(exe));
+        assert_eq!(written_for(&u.replace(" serve", " serve --no-ssh")), None);
+        assert_eq!(written_for(&format!("{u}# mine\n")), None);
     }
 
     #[test]

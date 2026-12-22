@@ -12,6 +12,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tracing::{debug, info, warn};
 
 use crate::backend::Selection;
+use crate::config::Settings;
 use crate::viewers::{ViewerInfo, Viewers};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -53,6 +54,13 @@ pub struct Status {
     /// Logins waiting for the person at the machine.
     #[serde(default)]
     pub waiting: Vec<crate::approval::Pending>,
+    /// The server's process; `None` from older servers.
+    #[serde(default)]
+    pub pid: Option<u32>,
+    /// Whether `config.toml` now has settings that apply only after a restart; `None` when
+    /// not known.
+    #[serde(default)]
+    pub needs_restart: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -88,6 +96,8 @@ pub struct Server {
     pub selection: Option<Arc<Selection>>,
     pub viewers: Arc<Viewers>,
     pub approvals: Arc<crate::approval::Approvals>,
+    /// The config directory and the settings this server started with.
+    pub settings: Option<(PathBuf, Settings)>,
 }
 
 /// The socket for the server using `config_dir`: in `$XDG_RUNTIME_DIR/ennyn-vnc`, named
@@ -216,6 +226,11 @@ impl Server {
             monitors,
             viewers: self.viewers.list(),
             waiting: self.approvals.pending(),
+            pid: Some(std::process::id()),
+            needs_restart: self
+                .settings
+                .as_ref()
+                .and_then(|(dir, s)| Some(s.needs_restart(&Settings::load(dir).ok()?))),
         }
     }
 }
@@ -285,6 +300,7 @@ mod tests {
             selection: None,
             viewers: viewers.clone(),
             approvals: Arc::default(),
+            settings: Some((dir.clone(), Settings::default())),
         };
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let task = tokio::spawn(server.run(path.clone(), async {
@@ -311,9 +327,20 @@ mod tests {
                 assert_eq!(s.viewers.len(), 1);
                 assert_eq!(s.viewers[0].user, "ana");
                 assert_eq!(s.desktop, None);
+                assert_eq!(s.pid, Some(std::process::id()));
+                assert_eq!(s.needs_restart, Some(false));
             }
             r => panic!("{r:?}"),
         }
+        // Edited under the running server.
+        std::fs::write(dir.join("config.toml"), "approve = true\n").unwrap();
+        assert!(matches!(
+            ask(Request::Status).await.unwrap(),
+            Reply::Status(Status {
+                needs_restart: Some(true),
+                ..
+            })
+        ));
         assert!(matches!(
             ask(Request::SetOutput { name: None }).await.unwrap(),
             Reply::Error(_)

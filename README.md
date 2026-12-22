@@ -78,7 +78,8 @@ Ubuntu includes; on Hyprland, a bar with a tray such as Waybar.
 The settings window alone is enough to set a machine up: set the password, turn on direct
 connections, press Open under Firewall if a firewall is on, and Save. Save starts the
 server and has it (and the tray icon) start with each session; later saves restart it
-when no viewer is connected.
+when no viewer is connected or waiting for approval. A service unit you edited is kept, and
+a server you started by hand is yours to restart.
 
 To do it by hand instead: `ennyn-vnc passwd` sets the password, the Mac's SSH public key
 goes in `~/.config/ennyn-vnc/authorized_keys` (one per line; lines with options such as
@@ -153,7 +154,7 @@ most VPNs (there, type the address). If the firewall filters incoming UDP, allow
 - `ennyn-vnc firewall` shows whether ufw or firewalld lets the Mac in; `ennyn-vnc firewall
   open` allows Ennyn-vnc's ports from the networks this machine is on (private, VPN and
   unique-local ranges, never anywhere), and `ennyn-vnc firewall close` removes every rule
-  for those ports. Both ask for your password. The tray's settings window has the same
+  for those ports and any that `open` added for earlier settings. Both ask for your password. The tray's settings window has the same
   buttons.
 - Use a long password: wrong guesses are slowed to about one a second in total, but that
   is all that stands between the network and your desktop.
