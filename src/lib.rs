@@ -18,6 +18,7 @@ pub mod input;
 pub mod launcher;
 pub mod passwd;
 pub mod rfb;
+pub mod service;
 pub mod setup;
 pub mod source;
 pub mod ssh;

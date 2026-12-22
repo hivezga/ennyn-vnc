@@ -107,7 +107,8 @@ enum Command {
 enum FirewallAction {
     /// Allow Ennyn-vnc's ports from this machine's networks.
     Open,
-    /// Remove every rule that lets traffic in to Ennyn-vnc's ports.
+    /// Remove every rule that lets traffic in to Ennyn-vnc's ports, and those `open` added
+    /// for earlier settings.
     Close,
 }
 
@@ -196,6 +197,9 @@ fn firewall(dir: &Path, action: Option<FirewallAction>) -> Result<()> {
             for r in &st.rules {
                 println!("  allowed: {r}");
             }
+            for r in &st.leftover {
+                println!("  allowed, not needed (close removes it): {r}");
+            }
             if st.manager.is_some() && !st.all_open() {
                 println!(
                     "`ennyn-vnc firewall open` allows: {}",
@@ -205,7 +209,7 @@ fn firewall(dir: &Path, action: Option<FirewallAction>) -> Result<()> {
             return Ok(());
         }
         Some(FirewallAction::Open) => fw::open_commands(&st, &fw::lan_networks())?,
-        Some(FirewallAction::Close) => fw::close_commands(&st)?,
+        Some(FirewallAction::Close) => fw::close_commands(&st, &[])?,
     };
     if cmds.is_empty() {
         println!("Nothing to change. {}", st.summary());
@@ -316,6 +320,7 @@ impl ennyn_vnc::auth::Authenticator for LivePasswordFile {
 fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
     config::ensure_dir(dir)?;
     let settings = Settings::load(dir)?;
+    let started_with = settings.clone();
     let passwd_path = dir.join("passwd");
     let user = PasswordFile::load(&passwd_path)
         .context("no usable password yet; run `ennyn-vnc passwd` first")?
@@ -408,6 +413,7 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
         })
     };
     info!(user = %user, "Screen Sharing login is type 30 (name and password)");
+    let config_dir = dir.to_path_buf();
 
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -434,6 +440,7 @@ fn serve(dir: &Path, test_pattern: bool, no_ssh: bool) -> Result<()> {
                 selection,
                 viewers: cfg.viewers.clone(),
                 approvals,
+                settings: Some((config_dir, started_with)),
             };
             let control_stop = stopped(stop_rx.clone());
             // The socket is a convenience: only another server with this config directory

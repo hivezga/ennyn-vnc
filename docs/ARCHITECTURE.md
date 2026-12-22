@@ -183,6 +183,7 @@ layout must match the Mac's, as `[keyboard]` must on Hyprland.
 | `src/approval.rs` | `approve = true`: the notification and the waiting logins |
 | `src/config_edit.rs` | changing `config.toml` while keeping its comments |
 | `src/setup.rs` | `ennyn-vnc setup` |
+| `src/service.rs` | starting and restarting the user service when settings are saved |
 | `src/unattended.rs` | `lock_on_start` and automatic-login hints |
 | `src/bin/ennyn-vnc-tray/` | the tray icon and the GTK settings window |
 | `src/bonjour.rs` | the Bonjour record for a direct `rfb_listen` address, through Avahi |
