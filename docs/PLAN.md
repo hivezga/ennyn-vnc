@@ -12,20 +12,20 @@ Each milestone lists how it is checked. "Mac check" items are tracked in
 | 5 | Keyboard and pointer injection | Done | replay tests; Mac session (general report, no key-by-key pass) |
 | 6 | Clipboard | Done for text | both directions pasted in a Mac session; images untested |
 | 7 | Mac launcher | Done | generation tests; tunnel part run with stubs; Mac check pending |
-| 8 | Packaging: user unit, install notes | Unit file in `contrib/`, not installed by any command | |
+| 8 | Packaging: user unit, install notes | Done; `setup` and the settings window install the unit | see 16 |
 | 9 | CI and releases | Done | CI (fmt, clippy, tests in an Ubuntu 26.04 container) is green on GitHub; tag `v0.1.0` published x86_64 and aarch64 archives, and the x86_64 one was downloaded, checksum-verified and run |
 | 10 | GNOME and KDE Plasma backends | Done | unit tests; `live_server` and `live_clipboard` in Ubuntu 26.04 VMs (GNOME 50.1, Plasma 6.6.7); GNOME and KDE sessions from a Mac |
 | 11 | Direct connections on a LAN or VPN (`rfb_listen`), listed in Finder with Bonjour | Done | unit tests; `live_server` against a LAN address; record seen with `avahi-browse`; Mac session by IP, by `.local` name and from Finder |
 | 12 | Real cursor shapes | Done on GNOME and KDE; Hyprland keeps the arrow | VM debug logs; Mac check pending |
 | 13 | Monitor switching, control socket, `status`/`output`/`disconnect` | Done | unit tests; live switch on this Hyprland machine |
 | 14 | Approval prompt and view-only (off by default) | Done | unit tests; notification buttons in the GNOME VM |
-| 15 | Tray icon and settings window (`ennyn-vnc-tray`) | Done | GNOME VM |
+| 15 | Tray icon and settings window (`ennyn-vnc-tray`), enough to set a machine up | Done | GNOME VM; Save after 0.4.3 with stand-ins, see TESTING.md |
 | 16 | `ennyn-vnc setup`, `.deb`, PKGBUILD | Done | GNOME VM; `.deb` installed on Ubuntu 26.04 |
 | 17 | Sway and niri | Sway done; niri untested | headless Sway in a VM; niri parser tests |
 | 18 | Virtual displays (`virtual_display`) | Done | GNOME, KDE and Sway VMs; Hyprland on this machine |
 | 19 | Reachable after a reboot: automatic login plus `lock_on_start` | Done; not on GNOME | KDE VM: locked at start, unlocked by typing |
 | 20 | Session encryption (`encrypt`) | Done; off by default | end-to-end test; Screen Sharing 6.1 on Hyprland |
-| 21 | Firewall open and close (`ennyn-vnc firewall`, settings window) | Done | parser tests; ufw on this machine, both buttons |
+| 21 | Firewall open and close (`ennyn-vnc firewall`, settings window) | Done | parser tests; ufw on the development machine, both buttons; Close after 0.4.3 with stand-ins |
 
 ## Next
 

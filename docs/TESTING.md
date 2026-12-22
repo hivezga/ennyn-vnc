@@ -185,6 +185,20 @@ A debug build on this machine, reached directly on port 5901 with `approve = tru
   message 8, the session ran encrypted both ways: picture, mouse, keyboard, scaling on and
   off, full screen and quality switches, cursor kept throughout.
 
+## Saving settings and closing the firewall (2026-12-22, for 0.4.4)
+
+In an Ubuntu 24.04 container, with scripts standing in for `systemctl`, `journalctl`, `ufw`
+and `pkexec`, and a real server showing the test pattern:
+
+- Save started the service, restarted it after a change, and left it alone when nothing had
+  changed, when a viewer was connected or waiting for approval, when the server was started by
+  hand, and with another `--config-dir`. An edited unit and a removed autostart entry stayed as
+  they were. When the server could not start, the window showed its own error.
+- With direct connections switched off, Close removed the 5900 rule as well. The firewall row
+  kept waiting while a switch was changed during the password prompt.
+
+Not yet repeated on a real desktop with systemd, ufw and polkit.
+
 ## Not yet verified with a real Mac
 
 1. A key-by-key pass: á and ü through the dead key, Caps Lock, ⌘ and ⌥ shortcuts.

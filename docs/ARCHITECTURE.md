@@ -1,8 +1,10 @@
 # Architecture
 
 Ennyn-vnc lets the Mac's built-in Screen Sharing app control a Wayland desktop with nothing
-installed on the Mac. It is one binary, `ennyn-vnc`, that runs inside the user's desktop
-session and opens two listeners.
+installed on the Mac. The server is one binary, `ennyn-vnc`, that runs inside the user's
+desktop session and opens two listeners. A second one, `ennyn-vnc-tray`, holds the tray icon
+and the settings window, so the server does not need GTK; it talks to the server through the
+control socket. For how to use them, see [Settings and commands](SETTINGS.md).
 
 ```
 Mac                                   Linux (user session)
@@ -167,7 +169,7 @@ layout must match the Mac's, as `[keyboard]` must on Hyprland.
 
 | File | Purpose |
 |---|---|
-| `src/main.rs` | `serve`, `passwd`, `launcher`, `check` |
+| `src/main.rs` | the `ennyn-vnc` command and `serve` |
 | `src/ssh.rs` | the SSH listener and its forward policy |
 | `src/passwd.rs` | the Argon2id password file |
 | `src/config.rs` | `config.toml` and file locations |
@@ -186,6 +188,7 @@ layout must match the Mac's, as `[keyboard]` must on Hyprland.
 | `src/service.rs` | starting and restarting the user service when settings are saved |
 | `src/unattended.rs` | `lock_on_start` and automatic-login hints |
 | `src/bin/ennyn-vnc-tray/` | the tray icon and the GTK settings window |
+| `src/firewall.rs` | showing, opening and closing the ports in ufw or firewalld |
 | `src/bonjour.rs` | the Bonjour record for a direct `rfb_listen` address, through Avahi |
 
 ## Tests
