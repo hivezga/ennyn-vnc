@@ -7,6 +7,7 @@
 // data follows when the viewer asks with flags 0 (found with Screen Sharing 6.1).
 // Ennyn-vnc: the frame source is created after login, not at connect, and the handshake
 // time limits moved into `handshake` (see there).
+// Ennyn-vnc: typed keys are not logged.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -363,7 +364,7 @@ impl Session {
                 self.auto = enabled.then(|| clamp((x, y, w, h), self.fb_size));
             }
             ClientMessage::KeyEvent { down, keysym } => {
-                tracing::trace!(down, keysym = format_args!("{keysym:#x}"), "KeyEvent");
+                tracing::trace!(down, "KeyEvent");
                 self.input_stats.keys += 1;
                 input_result("key", self.input.key(down, keysym, None));
             }
@@ -1095,13 +1096,8 @@ fn clamp((x, y, w, h): Rect, (fw, fh): (u16, u16)) -> Rect {
 fn log_event_block(what: &str, flags: u8, block: &[u8; 16]) {
     match EventBlock::parse(block) {
         Ok(ev) => {
-            if let Some((down, keysym)) = ev.key {
-                tracing::trace!(
-                    flags,
-                    down,
-                    keysym = format_args!("{keysym:#x}"),
-                    "{what} key"
-                );
+            if let Some((down, _)) = ev.key {
+                tracing::trace!(flags, down, "{what} key");
             }
             if let Some((buttons, x, y)) = ev.mouse {
                 tracing::trace!(flags, buttons, x, y, "{what} pointer");
@@ -1594,6 +1590,114 @@ mod tests {
         RecordWriter::new(&key, &iv).seal(&event, &mut sealed);
         client.write_all(&sealed).await.unwrap();
         wait_until("encrypted pointer", || log.has("pointer 21")).await;
+    }
+
+    /// Collects log output written on this thread.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Captured {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // One thread, so that the thread-local subscriber sees the server's tasks as well.
+    #[tokio::test]
+    async fn typed_keys_and_copied_text_stay_out_of_the_log() {
+        use crate::clipboard::{ClipContent, MemoryBackend};
+        const KEYSYM: u32 = 0x1_0e9c;
+        const KVK: u16 = 0xfed5; // above the ports a log line can name
+        let key_block = |marker: u8| {
+            let mut b = [0u8; 16];
+            (b[0], b[1], b[10]) = (0xff, 1, marker);
+            b[2..6].copy_from_slice(&KEYSYM.to_be_bytes());
+            b[14..].copy_from_slice(&KVK.to_be_bytes());
+            b
+        };
+        // With a single subscriber, a log line first reached by another test's thread, which
+        // has none, is turned off everywhere. A second one makes tracing ask them all.
+        let _second = tracing::Dispatch::new(tracing_subscriber::fmt().finish());
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_ansi(false)
+                .without_time()
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
+        tracing::callsite::rebuild_interest_cache();
+
+        let backend = Arc::new(MemoryBackend::default());
+        let mut cfg = test_config();
+        cfg.clipboard_backend = Some(backend.clone());
+        let (mut client, server) = start(cfg).await.unwrap();
+        let copied = "copied-secret";
+        let mut msgs = vec![4, 1, 0, 0];
+        msgs.extend(KEYSYM.to_be_bytes());
+        msgs.extend([6, 0, 0, 0, 0, 0, 0, copied.len() as u8]);
+        msgs.extend(copied.as_bytes());
+        // A valid block and one that does not decode, whose error is logged as a warning.
+        for marker in [0, 7] {
+            // The session decrypts with the login's key, which the client here does not keep,
+            // so these two check the encrypted form; the decrypted one is checked below.
+            msgs.extend([16, 1]);
+            msgs.extend(key_block(marker));
+            msgs.extend([23, 0, 0, 22, 0, 0, 0, 12, 0, 1]);
+            msgs.extend(key_block(marker));
+        }
+        let mut send = crate::clipboard::proto::server_clipboard_data(0, &ClipContent::text("ok"));
+        send[2] = 0;
+        let packed = format!("{:?}", &send[16..24]);
+        msgs.extend(&send);
+        client.write_all(&msgs).await.unwrap();
+        wait_until("pasteboard data", || backend.paste().is_some()).await;
+        drop(client);
+        server.await.unwrap().unwrap();
+
+        for marker in [0, 7] {
+            let block = key_block(marker);
+            log_event_block("test", 1, &block);
+            input_result(
+                "test",
+                input::apply_block(&mut LoggingSink, 1, &block, false),
+            );
+        }
+
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        for seen in [
+            "KeyEvent { down: true",
+            "ClientCutText { len: 13",
+            "EncryptedEvent { flags: 1",
+            "EventMessage2 { hdr_flags: 0, subtype: Some(12)",
+            "ClipboardSend {",
+            "test key",
+            "decryption error",
+        ] {
+            assert!(log.contains(seen), "{seen} is missing from the log:\n{log}");
+        }
+        let (sym, kvk) = (KEYSYM.to_be_bytes(), KVK.to_be_bytes());
+        for secret in [
+            KEYSYM.to_string(),
+            format!("{KEYSYM:x}"),
+            KVK.to_string(),
+            format!("{KVK:x}"),
+            // The bytes, as `{:?}` and `{:02x?}` print them.
+            format!("{}, {}", sym[2], sym[3]),
+            format!("{:02x}, {:02x}", sym[2], sym[3]),
+            format!("{}, {}", kvk[0], kvk[1]),
+            format!("{:02x}, {:02x}", kvk[0], kvk[1]),
+            copied.into(),
+            format!("{:?}", copied.as_bytes())[1..20].into(),
+            packed[1..packed.len() - 1].into(),
+        ] {
+            assert!(!log.contains(&secret), "{secret} is in the log:\n{log}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -1,5 +1,6 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// - Typed keys are not logged.
 
 //! wlr-virtual-pointer-unstable-v1 + virtual-keyboard-unstable-v1 backend.
 
@@ -272,12 +273,7 @@ impl InputSink for WaylandInput {
     fn key(&mut self, down: bool, keysym: u32, mac_keycode: Option<u16>) -> Result<()> {
         let a = self.kb.key(down, keysym, mac_keycode);
         if a.is_empty() {
-            debug!(
-                down,
-                keysym = format_args!("{keysym:#x}"),
-                ?mac_keycode,
-                "key dropped"
-            );
+            debug!(down, by_keycode = mac_keycode.is_some(), "key dropped");
         }
         self.run_kb(a)
     }

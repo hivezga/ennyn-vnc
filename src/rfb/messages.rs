@@ -1,5 +1,8 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
+// - Debug output and errors leave out typed keys and copied text.
+
+use std::fmt;
 
 use anyhow::{Result, bail, ensure};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -27,7 +30,7 @@ impl ViewerInfo {
     }
 }
 
-#[derive(Debug)]
+/// Its `Debug` output goes to the log, so it leaves out what the viewer types and copies.
 pub enum ClientMessage {
     SetPixelFormat(PixelFormat),
     SetEncodings(Vec<i32>),
@@ -93,6 +96,103 @@ pub enum ClientMessage {
         kind: u8,
         len: u64,
     },
+}
+
+/// Written out by hand, without a catch-all, so that a new message needs a decision here.
+/// The encrypted key blocks are left out too: equal keys encrypt to equal blocks.
+impl fmt::Debug for ClientMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SetPixelFormat(v) => f.debug_tuple("SetPixelFormat").field(v).finish(),
+            Self::SetEncodings(v) => f.debug_tuple("SetEncodings").field(v).finish(),
+            Self::FramebufferUpdateRequest {
+                incremental,
+                x,
+                y,
+                w,
+                h,
+            } => f
+                .debug_struct("FramebufferUpdateRequest")
+                .field("incremental", incremental)
+                .field("rect", &(x, y, w, h))
+                .finish(),
+            Self::KeyEvent { down, keysym: _ } => f
+                .debug_struct("KeyEvent")
+                .field("down", down)
+                .finish_non_exhaustive(),
+            Self::PointerEvent { buttons, x, y } => f
+                .debug_struct("PointerEvent")
+                .field("buttons", buttons)
+                .field("pos", &(x, y))
+                .finish(),
+            Self::ClientCutText(text) => f
+                .debug_struct("ClientCutText")
+                .field("len", &text.len())
+                .finish_non_exhaustive(),
+            Self::EncryptedEvent { flags, block: _ } => f
+                .debug_struct("EncryptedEvent")
+                .field("flags", flags)
+                .finish_non_exhaustive(),
+            Self::EventMessage2 { hdr_flags, body } => f
+                .debug_struct("EventMessage2")
+                .field("hdr_flags", hdr_flags)
+                .field(
+                    "subtype",
+                    &body.get(2..4).map(|b| u16::from_be_bytes([b[0], b[1]])),
+                )
+                .field("len", &body.len())
+                .finish_non_exhaustive(),
+            Self::AutoFramebufferUpdate { value, x, y, w, h } => f
+                .debug_struct("AutoFramebufferUpdate")
+                .field("value", value)
+                .field("rect", &(x, y, w, h))
+                .finish(),
+            Self::SetEncryption {
+                cmd,
+                param,
+                methods,
+            } => f
+                .debug_struct("SetEncryption")
+                .field("cmd", cmd)
+                .field("param", param)
+                .field("methods", methods)
+                .finish(),
+            Self::MediaStreamConfig(v) => f.debug_tuple("MediaStreamConfig").field(v).finish(),
+            Self::SetDisplayConfiguration(v) => {
+                f.debug_tuple("SetDisplayConfiguration").field(v).finish()
+            }
+            Self::SetKeyboardInputSource(v) => {
+                f.debug_tuple("SetKeyboardInputSource").field(v).finish()
+            }
+            Self::ViewerInfo(v) => f.debug_tuple("ViewerInfo").field(v).finish(),
+            Self::ClipboardRequest { flags, opaque } => f
+                .debug_struct("ClipboardRequest")
+                .field("flags", flags)
+                .field("opaque", opaque)
+                .finish(),
+            Self::AutoPasteboard { cmd } => {
+                f.debug_struct("AutoPasteboard").field("cmd", cmd).finish()
+            }
+            Self::ClipboardSend {
+                flags,
+                session,
+                uncompressed_len,
+                data,
+            } => f
+                .debug_struct("ClipboardSend")
+                .field("flags", flags)
+                .field("session", session)
+                .field("uncompressed_len", uncompressed_len)
+                .field("len", &data.len())
+                .finish_non_exhaustive(),
+            Self::ServerScaling(v) => f.debug_tuple("ServerScaling").field(v).finish(),
+            Self::Ignored { kind, len } => f
+                .debug_struct("Ignored")
+                .field("kind", kind)
+                .field("len", len)
+                .finish(),
+        }
+    }
 }
 
 pub async fn read<R: AsyncRead + Unpin>(r: &mut R) -> Result<ClientMessage> {
@@ -340,7 +440,7 @@ async fn skip<R: AsyncRead + Unpin>(r: &mut R, n: u64) -> Result<()> {
 }
 
 /// Decoded plaintext of the 16-byte encrypted key/mouse block (client msgs 16 and 23/12).
-#[derive(Debug)]
+/// No `Debug`: it holds a typed key.
 pub struct EventBlock {
     pub key: Option<(bool, u32)>,
     pub mouse: Option<(u8, i16, i16)>,
@@ -350,7 +450,9 @@ impl EventBlock {
     pub fn parse(b: &[u8; 16]) -> Result<Self> {
         ensure!(
             matches!(b[0], 0 | 0xff) && matches!(b[10], 0 | 0xff),
-            "decryption error: {b:02x?}"
+            "decryption error: markers {:#04x}, {:#04x}",
+            b[0],
+            b[10]
         );
         let key =
             (b[0] == 0xff).then(|| (b[1] != 0, u32::from_be_bytes(b[2..6].try_into().unwrap())));
