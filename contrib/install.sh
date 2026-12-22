@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installs ennyn-vnc from a release archive for the current user, without root: the
 # programs in ~/.local/bin, and the "Ennyn-vnc" app menu entry with its icon. Run it from
-# the unpacked archive (sh install.sh), then run `ennyn-vnc setup`.
+# the unpacked archive (sh install.sh), then open Ennyn-vnc from the app menu or run
+# `ennyn-vnc setup`.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,4 +39,9 @@ case ":$PATH:" in
     *":$bin:"*) ;;
     *) echo "note: $bin is not on your PATH; add it, or run $bin/ennyn-vnc" ;;
 esac
-echo "next: ennyn-vnc setup (it also restarts a running ennyn-vnc on this version)"
+if [ -f "$here/ennyn-vnc-tray" ]; then
+    echo "next: open Ennyn-vnc from the app menu, or run: ennyn-vnc setup"
+else
+    echo "next: run ennyn-vnc setup"
+fi
+echo "updating? ennyn-vnc setup restarts a running ennyn-vnc on this version"

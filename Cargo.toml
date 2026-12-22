@@ -18,7 +18,8 @@ extended-description = """\
 Ennyn-vnc lets the Screen Sharing app built into macOS see and control a Wayland Linux \
 desktop (Hyprland, GNOME or KDE Plasma), with nothing installed on the Mac. Connect \
 through its own SSH listener, or directly on a trusted network or VPN, where it shows up \
-in the Mac Finder. Run `ennyn-vnc setup` once per user."""
+in the Mac Finder. To set it up, open Ennyn-vnc from the app menu or run \
+`ennyn-vnc setup`, once per user."""
 assets = [
     ["target/release/ennyn-vnc", "usr/bin/", "755"],
     ["target/release/ennyn-vnc-tray", "usr/bin/", "755"],
