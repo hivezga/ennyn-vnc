@@ -1,6 +1,7 @@
 // From wayshare (https://github.com/wesleygrimes/wayshare) at commit 257791a4, Apache-2.0.
 // See NOTICE. Changes for Ennyn-vnc, if any, are listed below this line.
 // - Adds `desktop`, input through GNOME and KDE.
+// - Typed keys are not logged.
 
 //! Input injection: client key/pointer/scroll messages -> virtual keyboard and pointer.
 
@@ -168,7 +169,9 @@ pub fn apply_block<S: InputSink + ?Sized>(
 ) -> Result<()> {
     ensure!(
         matches!(b[0], 0 | 0xff) && matches!(b[10], 0 | 0xff),
-        "decryption error: {b:02x?}"
+        "decryption error: markers {:#04x}, {:#04x}",
+        b[0],
+        b[10]
     );
     let has_key = b[0] == 0xff;
     let has_mouse = b[10] == 0xff;
@@ -197,17 +200,13 @@ pub fn parse_input_source(payload: &[u8]) -> Option<String> {
     )
 }
 
-/// Drops everything; for platforms without a backend.
+/// Drops everything; for viewers without control and platforms without a backend. Typed
+/// keys are never logged, here or elsewhere: they include passwords.
 pub struct LoggingSink;
 
 impl InputSink for LoggingSink {
-    fn key(&mut self, down: bool, keysym: u32, mac_keycode: Option<u16>) -> Result<()> {
-        debug!(
-            down,
-            keysym = format_args!("{keysym:#x}"),
-            ?mac_keycode,
-            "key"
-        );
+    fn key(&mut self, down: bool, _: u32, _: Option<u16>) -> Result<()> {
+        debug!(down, "key");
         Ok(())
     }
     fn pointer(&mut self, x: i32, y: i32, buttons: u8) -> Result<()> {

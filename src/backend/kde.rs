@@ -475,8 +475,8 @@ impl Injector for FakeInput {
         match key {
             Key::Code(c) => self.fi.keyboard_key(c, state),
             Key::Sym(k) if self.fi.version() >= KEYSYM_SINCE => self.fi.keyboard_keysym(k, state),
-            Key::Sym(k) => {
-                debug!(keysym = k, "keysym input needs fake-input version 6");
+            Key::Sym(_) => {
+                debug!("keysym input needs fake-input version 6");
                 return Ok(());
             }
         }

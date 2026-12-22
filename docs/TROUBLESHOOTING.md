@@ -114,8 +114,9 @@ ENNYN_LOG=debug ennyn-vnc serve
 ```
 
 > [!WARNING]
-> A debug log records every key pressed from the Mac, including passwords. Don't type any
-> while it runs, and don't share the log without checking it.
+> In version 0.4.4 and older, a debug log can contain keys typed and text copied on the Mac,
+> including passwords. Don't type or copy any while it runs. Newer versions log only that a
+> key was pressed or text was copied, not what it was.
 
 Press Ctrl+C when you're done, then start it again with `systemctl --user start ennyn-vnc`.
 
