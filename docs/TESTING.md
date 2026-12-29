@@ -200,6 +200,17 @@ and `pkexec`, and a real server showing the test pattern:
 
 Not yet repeated on a real desktop with systemd, ufw and polkit.
 
+## Trackpad scrolling from a real Mac (2026-12-28, before release, Screen Sharing 6.1)
+
+A release build of the change on Hyprland, connected to directly, with a type 30 login:
+
+- The person at the Mac scrolled with the trackpad and reported it smooth. The server log
+  counted at least 556 message 23 scroll events, with no parse errors.
+- The GestureScroll events that repeat the same movement were dropped as intended. So were
+  pinches (Magnify), which ennyn does not support.
+
+Not checked: whether scrolling coasts after a flick, a notched mouse wheel, and GNOME and KDE.
+
 ## Not yet verified with a real Mac
 
 1. A key-by-key pass: á and ü through the dead key, Caps Lock, ⌘ and ⌥ shortcuts.
