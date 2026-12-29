@@ -84,6 +84,7 @@ never advertised, so the client never sends them.
 | Not in the findings; found in the first live session: when told the Linux clipboard changed, the client asks for it with message 11 flagged 1, and discards a reply that carries data. | A request flagged 1 gets the offered types only (message 31 flagged 1, empty data). The client asks again with flags 0 when something on the Mac pastes, and gets the data then. wayshare sends the data at once. |
 | Not in the findings: Screen Sharing hides the Mac's cursor over the picture, and the capture leaves the desktop's cursor out. | The server sends a cursor image. |
 | ClientInit flags `0xc1`; encodings 1011, 1002, 1107, 1109; message 10. | Tolerated and ignored, as in wayshare. Covered by replay tests. |
+| Not in the findings: Screen Sharing turns a trackpad into wheel clicks unless the server accepts message 23. | Message 23 is advertised. Scrolling arrives in points with finger phases and goes to the desktop as finger scrolling; wayshare's decoder already handled it. The Mac's momentum events are dropped, because Linux toolkits add their own. KDE's fake-input cannot pass on that the fingers lifted, so scrolling there may stop dead instead of coasting (not tested). |
 | A Bonjour `_rfb._tcp` record makes Finder connect straight to the advertised port. | Only a direct `rfb_listen` port is advertised (`src/bonjour.rs`, through Avahi's D-Bus API, on the interfaces holding those addresses); the loopback port behind the SSH tunnel never is. |
 
 ## Backends

@@ -9,6 +9,7 @@
 // The DH password check runs off the async workers, one at a time across all connections,
 // and a wrong password holds that turn for FAIL_DELAY, so guessing stays near one a second
 // however many connections try (the server may face a LAN or VPN, not only loopback).
+// Message 23 is advertised, so Screen Sharing sends trackpad scrolling in points.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -31,7 +32,7 @@ pub const CLIENT_FLAG_SHARED: u8 = 0x01;
 pub const CLIENT_FLAG_APPLE: u8 = 0x80;
 
 /// Client message types always advertised in the extended ServerInit bitmap.
-pub const BASE_CLIENT_MESSAGES: &[u8] = &[0, 2, 3, 4, 5, 6, 9, 33];
+pub const BASE_CLIENT_MESSAGES: &[u8] = &[0, 2, 3, 4, 5, 6, 9, 23, 33];
 pub const MSG_SET_ENCRYPTION: u8 = 18;
 pub const MSG_MEDIA_STREAM_CONFIG: u8 = 28;
 pub const MSG_SET_DISPLAY_CONFIG: u8 = 29;
@@ -813,7 +814,7 @@ pub(crate) mod tests {
         assert_eq!(bits[0], 0xbe);
         assert!(bits[1..].iter().all(|&b| b == 0));
         let base = server_cmds_bitmap(BASE_CLIENT_MESSAGES);
-        assert_eq!(&base[..5], &[0xbe, 0x40, 0, 0, 0x40]);
+        assert_eq!(&base[..5], &[0xbe, 0x40, 0x01, 0, 0x40]);
         let hp = server_cmds_bitmap(&[18, 28]);
         assert_eq!(hp[2], 0x20);
         assert_eq!(hp[3], 0x08);

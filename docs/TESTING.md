@@ -10,6 +10,7 @@ cargo clippy --all-targets
 | Tests | What they prove |
 |---|---|
 | `replay_tests` | Every client message recorded from Screen Sharing 6.1 parses and decodes to what the probe logged. The idle prompt connection and empty port checks end without error. Two recorded DH sessions replayed through the session loop deliver exactly the logged keys and pointer events to the input layer. |
+| `replay_tests` (trackpad) | Six message 23 packets captured from Screen Sharing's trackpad scrolling become finger scrolling in the right direction, a stop when the fingers lift, and nothing for momentum or the duplicate gesture events. |
 | `tunnel_tests` | With the system `ssh` client: a login and a frame go through the listener; the exchange is `mlkem768x25519-sha256` with default client settings; classical exchanges, unknown keys, shell, commands, SFTP, other forward targets and remote forwards are refused. |
 | `ssh`, `passwd`, `config`, `launcher`, `backend` unit tests | Forward policy, key file parsing, password hashing and limits, settings, launcher generation (including shell-injection attempts), monitor choice, desktop names, the GNOME monitor layout and clipboard type list, the KDE desktop file, and that the `latam` keymap compiles. |
 | `input::desktop` | Key mapping for GNOME and KDE: Mac modifiers, key codes, dead keys, keysym fallback, auto-repeat and release pairing. |
@@ -198,6 +199,17 @@ and `pkexec`, and a real server showing the test pattern:
   kept waiting while a switch was changed during the password prompt.
 
 Not yet repeated on a real desktop with systemd, ufw and polkit.
+
+## Trackpad scrolling from a real Mac (2026-12-28, before release, Screen Sharing 6.1)
+
+A release build of the change on Hyprland, connected to directly, with a type 30 login:
+
+- The person at the Mac scrolled with the trackpad and reported it smooth. The server log
+  counted at least 556 message 23 scroll events, with no parse errors.
+- The GestureScroll events that repeat the same movement were dropped as intended. So were
+  pinches (Magnify), which ennyn does not support.
+
+Not checked: whether scrolling coasts after a flick, a notched mouse wheel, and GNOME and KDE.
 
 ## Not yet verified with a real Mac
 

@@ -332,18 +332,18 @@ mod tests {
         let mut cfg = Config::new("t", 10, 10, AuthConfig::default());
         assert_eq!(
             cfg.server_cmds(std::net::Ipv4Addr::LOCALHOST.into()),
-            [0, 2, 3, 4, 5, 6, 9, 33]
+            [0, 2, 3, 4, 5, 6, 9, 23, 33]
         );
         cfg.hp = Some(Arc::new(NoHp));
         cfg.stream_encryption = true;
         assert_eq!(
             cfg.server_cmds(std::net::Ipv4Addr::LOCALHOST.into()),
-            [0, 2, 3, 4, 5, 6, 9, 18, 28, 29, 33]
+            [0, 2, 3, 4, 5, 6, 9, 18, 23, 28, 29, 33]
         );
         cfg.clipboard_backend = Some(Arc::new(crate::clipboard::MemoryBackend::default()));
         assert_eq!(
             cfg.server_cmds(std::net::Ipv4Addr::LOCALHOST.into()),
-            [0, 2, 3, 4, 5, 6, 9, 11, 18, 21, 28, 29, 31, 33]
+            [0, 2, 3, 4, 5, 6, 9, 11, 18, 21, 23, 28, 29, 31, 33]
         );
     }
 }
