@@ -12,6 +12,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::auth::StaticPassword;
 use crate::clipboard::{MemoryBackend, pack};
+use crate::input::pointer::{Axis, AxisSource, PointerConfig, PointerEngine, PtrAction};
 use crate::input::{self, InputSink, ScrollEvent};
 use crate::rfb::dh::{ecb_encrypt, tests::client_respond};
 use crate::rfb::handshake::{self, AuthConfig, PROMPT_TIMEOUT};
@@ -481,6 +482,162 @@ async fn dh_session_replays_tunnel_login() {
     assert_eq!(head[0], 0, "expected FramebufferUpdate, got {head:02x?}");
     drop(c);
     let _ = tokio::time::timeout(Duration::from_secs(10), server).await;
+}
+
+/// Message 23 as Screen Sharing 6.1 sent it on 2026-12-28 to a probe that advertised it
+/// (security type 2), each with what the pointer engine should make of it.
+const TRACKPAD: &[(&str, &str, &[PtrAction])] = &[
+    (
+        "smooth scroll without a phase",
+        "170000360001000b0000fff4000000000000fff400000000000000000000ffffff88000000000000000000000000000000000000000203b5026c",
+        &[
+            PtrAction::AxisSource(AxisSource::Finger),
+            PtrAction::Axis {
+                axis: Axis::Vertical,
+                value: 120.0,
+            },
+            PtrAction::Frame,
+        ],
+    ),
+    (
+        "fingers resting",
+        "170000360001000b00000000000000000000000000000000000000000000000000000000000000000080000000000000000000000006015b01a7",
+        &[],
+    ),
+    (
+        // Sent alongside the scroll events for the same movement.
+        "gesture scroll",
+        "1700002000010008800000008000000000000000000000010000008000000000015b01a7",
+        &[],
+    ),
+    (
+        "fingers moving",
+        "170000360001000b0000ffff000000000000ffff4ccc0000000000000002fffffffd0000000000000002000000000000000000000006015b01a7",
+        &[
+            PtrAction::AxisSource(AxisSource::Finger),
+            PtrAction::Axis {
+                axis: Axis::Vertical,
+                value: 3.0,
+            },
+            PtrAction::Axis {
+                axis: Axis::Horizontal,
+                value: -2.0,
+            },
+            PtrAction::Frame,
+        ],
+    ),
+    (
+        "fingers lifted",
+        "170000360001000b00000000000000000000000000000000000000000000000000000000000000000004000000000000000000000006015b01a7",
+        &[
+            PtrAction::AxisSource(AxisSource::Finger),
+            PtrAction::AxisStop(Axis::Vertical),
+            PtrAction::AxisStop(Axis::Horizontal),
+            PtrAction::Frame,
+        ],
+    ),
+    (
+        "momentum",
+        "170000360001000b0001ffff000000010000fffe4ccc000000000000000affffffee0000000000000000000000020000000000000006015b01a7",
+        &[],
+    ),
+];
+
+/// Runs scroll events through the real pointer engine and keeps its output.
+#[derive(Clone)]
+struct ScrollRecorder(Arc<Mutex<(PointerEngine, Vec<PtrAction>)>>);
+
+impl InputSink for ScrollRecorder {
+    fn key(&mut self, _: bool, keysym: u32, _: Option<u16>) -> Result<()> {
+        panic!("unexpected key {keysym:#x}")
+    }
+    fn pointer(&mut self, x: i32, y: i32, buttons: u8) -> Result<()> {
+        let mut s = self.0.lock().unwrap();
+        let actions = s.0.pointer(x, y, buttons);
+        s.1.extend(actions);
+        Ok(())
+    }
+    fn scroll(&mut self, ev: &ScrollEvent) -> Result<()> {
+        let mut s = self.0.lock().unwrap();
+        let actions = s.0.scroll(ev);
+        s.1.extend(actions);
+        Ok(())
+    }
+    fn set_extent(&mut self, _: u32, _: u32) {}
+    fn set_input_source(&mut self, _: &str) -> Result<()> {
+        Ok(())
+    }
+    fn release_all(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Recorded trackpad messages, sent back to back through a logged-in session.
+#[tokio::test]
+async fn trackpad_scrolling_reaches_the_pointer_engine() {
+    let engine = PointerEngine::new(PointerConfig::default(), 1920, 1080);
+    let recorder = ScrollRecorder(Arc::new(Mutex::new((engine, Vec::new()))));
+    let sink = recorder.clone();
+    let mut cfg = Config::new("ennyn-test", 1920, 1080, dh_auth());
+    cfg.input = Some(Arc::new(move |_, _| {
+        Ok(Box::new(sink.clone()) as Box<dyn InputSink>)
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        session::run(stream, Arc::new(cfg), 1).await
+    });
+    let (mut c, _) = login(addr, "local-direct-dh-only").await;
+
+    let mut want = Vec::new();
+    let mut bytes = Vec::new();
+    for (_, raw, actions) in TRACKPAD {
+        bytes.extend(unhex(raw));
+        want.extend_from_slice(actions);
+    }
+    // A pointer event last: it arrives only if every message before it was read in full.
+    bytes.extend([5, 0, 0, 10, 0, 20]);
+    want.extend([
+        PtrAction::Motion {
+            x: 10,
+            y: 20,
+            width: 1920,
+            height: 1080,
+        },
+        PtrAction::Frame,
+    ]);
+    c.write_all(&bytes).await.unwrap();
+    for _ in 0..500 {
+        if recorder.0.lock().unwrap().1.len() >= want.len() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(c);
+    let ended = tokio::time::timeout(Duration::from_secs(20), server).await;
+    let got = recorder.0.lock().unwrap().1.clone();
+    assert_eq!(got, want, "session ended with {ended:?}");
+}
+
+/// The same messages one at a time, so a failure names the message.
+#[tokio::test]
+async fn each_trackpad_message_decodes() {
+    for (what, raw, want) in TRACKPAD {
+        let raw = unhex(raw);
+        let mut r = raw.as_slice();
+        let msg = messages::read(&mut r).await.unwrap();
+        assert!(r.is_empty(), "{what}: {} bytes left", r.len());
+        let ClientMessage::EventMessage2 { hdr_flags, body } = msg else {
+            panic!("{what}: {msg:?}");
+        };
+        let mut engine = PointerEngine::new(PointerConfig::default(), 1920, 1080);
+        let got = match input::Event2::parse(hdr_flags, &body).unwrap() {
+            input::Event2::Scroll(ev) => engine.scroll(&ev),
+            _ => vec![],
+        };
+        assert_eq!(got.as_slice(), *want, "{what}");
+    }
 }
 
 /// A message-16 block for a key: keysym, and the Mac key code when `kvk` is set.
